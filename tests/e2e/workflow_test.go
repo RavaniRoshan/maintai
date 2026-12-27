@@ -36,7 +36,7 @@ func TestBlackBoxCLIMaintenanceWorkflow(t *testing.T) {
 
 	// Copy orders-py into a fresh git repo
 	repoDir := filepath.Join(t.TempDir(), "orders-checkout")
-	src := filepath.Join(root, "testdata", "fixtures", "orders-py")
+	src := filepath.Join(root, "tests", "testdata", "fixtures", "orders-py")
 	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -67,7 +67,7 @@ func TestBlackBoxCLIMaintenanceWorkflow(t *testing.T) {
 
 	homeDir := filepath.Join(t.TempDir(), "maintainer-home")
 	_ = os.MkdirAll(homeDir, 0o700)
-	adapterPath := filepath.Join(root, "testdata", "adapters", "fixture-agent.py")
+	adapterPath := filepath.Join(root, "tests", "testdata", "adapters", "fixture-agent.py")
 	instYAML := `version: 1
 engines:
   local-worker:
@@ -141,7 +141,7 @@ allowedWritePaths:
 	}
 
 	// 4. solve --file issue-142.md --json
-	issuePath := filepath.Join(root, "testdata", "issues", "issue-142.md")
+	issuePath := filepath.Join(root, "tests", "testdata", "issues", "issue-142.md")
 	solveOut, code := runCLI("solve", "--file", issuePath, "--json")
 	if code != 0 {
 		t.Fatalf("solve exit=%d out=%s", code, solveOut)
@@ -179,7 +179,7 @@ allowedWritePaths:
 	if out, err := applyCmd.CombinedOutput(); err != nil {
 		t.Fatalf("apply exported patch.diff: %v\n%s", err, out)
 	}
-	oracleCmd := exec.Command("pytest", "-q", filepath.Join(root, "testdata", "oracles", "orders-py", "test_oracle_pagination.py"))
+	oracleCmd := exec.Command("pytest", "-q", filepath.Join(root, "tests", "testdata", "oracles", "orders-py", "test_oracle_pagination.py"))
 	oracleCmd.Dir = oracleCheckDir
 	oracleCmd.Env = append(os.Environ(), "PYTHONPATH=src")
 	if out, err := oracleCmd.CombinedOutput(); err != nil {

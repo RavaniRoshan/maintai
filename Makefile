@@ -29,7 +29,7 @@ staticcheck:
 	fi
 
 validate-spec:
-	cd Maintainer-Agents && python3 -c 'import re, pathlib; text = pathlib.Path("08-validation.md").read_text(); m = re.search(r"```python\n(.*?)\n```", text, re.S); exec(compile(m.group(1), "08-validation.md", "exec"), {"__name__": "__main__"})'
+	cd docs/spec && python3 -c 'import re, pathlib; text = pathlib.Path("08-validation.md").read_text(); m = re.search(r"```python\n(.*?)\n```", text, re.S); exec(compile(m.group(1), "08-validation.md", "exec"), {"__name__": "__main__"})'
 
 clean:
 	rm -rf bin coverage.out

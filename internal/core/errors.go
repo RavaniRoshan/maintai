@@ -6,7 +6,7 @@ import (
 	"regexp"
 )
 
-// Exit codes specified in Maintainer-Agents/02-technical-design.md §13.
+// Exit codes specified in docs/spec/02-technical-design.md §13.
 const (
 	ExitOK                = 0
 	ExitInvalidInput      = 2

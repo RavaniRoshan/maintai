@@ -22,7 +22,7 @@ func repoRoot(t *testing.T) string {
 
 func initOrdersFixtureRepo(t *testing.T) string {
 	t.Helper()
-	src := filepath.Join(repoRoot(t), "testdata", "fixtures", "orders-py")
+	src := filepath.Join(repoRoot(t), "tests", "testdata", "fixtures", "orders-py")
 	dst := filepath.Join(t.TempDir(), "orders-repo")
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -57,7 +57,7 @@ func initOrdersFixtureRepo(t *testing.T) string {
 
 func writeTestInstallationConfig(t *testing.T, homeDir, root, fixtureMode string) {
 	t.Helper()
-	adapterPath := filepath.Join(root, "testdata", "adapters", "fixture-agent.py")
+	adapterPath := filepath.Join(root, "tests", "testdata", "adapters", "fixture-agent.py")
 	cfg := `version: 1
 engines:
   local-worker:
@@ -137,7 +137,7 @@ func TestEndToEndRuntimeInitPlanApplySolveStatusLogs(t *testing.T) {
 	}
 
 	// 3. Solve issue-142.md
-	issueFile := filepath.Join(root, "testdata", "issues", "issue-142.md")
+	issueFile := filepath.Join(root, "tests", "testdata", "issues", "issue-142.md")
 	solveRes, err := svc.Solve(ctx, SolveInput{
 		RepoRoot: repoDir,
 		Actor:    "local:shiva",

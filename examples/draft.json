@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "taskId": "t_205",
+  "runId": "r_08",
+  "base": "1111111111111111111111111111111111111111",
+  "candidateTree": "3333333333333333333333333333333333333333",
+  "environmentRef": "env-orders-01",
+  "witnessRef": "probe-duplicate-mail",
+  "baseWitness": "inconclusive",
+  "candidateWitness": "inconclusive",
+  "existingFailures": [],
+  "newFailures": [],
+  "suiteIntact": true,
+  "requiredChecksPassed": true,
+  "integrationPassed": false,
+  "grade": "V2",
+  "disposition": "draft",
+  "gaps": [
+    "Intermittent duplicate could not be reproduced. Unit suite passed. A production-like worker configuration is unavailable."
+  ]
+}

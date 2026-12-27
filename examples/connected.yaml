@@ -1,0 +1,27 @@
+apiVersion: maintainer/v1
+kind: Maintainer
+metadata:
+  name: orders
+spec:
+  mode: daemon
+  source: github
+  agents:
+    - name: orders
+      engine: codex
+      instructions: Repair order pagination with regression tests.
+      writePaths: [src/orders, tests/orders]
+      triggers: [manual, issue, label, schedule]
+      scheduleUTC: "0 2 * * *"
+      authorization: trusted
+      checks: [orders-unit]
+      limits:
+        taskSeconds: 1800
+        maxAttempts: 3
+        maxRevisions: 5
+        maxParallel: 1
+  verification:
+    readyMinimum: V3
+    allowDraft: true
+  memory:
+    observations: scoped
+    skills: approved

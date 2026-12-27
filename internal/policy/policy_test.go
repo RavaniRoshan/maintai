@@ -36,7 +36,7 @@ func extractFencedBlock(t *testing.T, mdPath, label string) string {
 
 func TestContractsMatchSpecification(t *testing.T) {
 	root := repoRoot(t)
-	schemasMD := filepath.Join(root, "Maintainer-Agents", "07-schemas.md")
+	schemasMD := filepath.Join(root, "docs", "spec", "07-schemas.md")
 	for _, name := range []string{"maintainer", "request", "event", "evidence"} {
 		rel := filepath.ToSlash(filepath.Join("contracts", name+".schema.json"))
 		expected := extractFencedBlock(t, schemasMD, rel) + "\n"
@@ -45,14 +45,36 @@ func TestContractsMatchSpecification(t *testing.T) {
 			t.Fatalf("read contract %s: %v", name, err)
 		}
 		if string(actualBytes) != expected {
-			t.Fatalf("contract %s differs from Maintainer-Agents/07-schemas.md", rel)
+			t.Fatalf("contract %s differs from docs/spec/07-schemas.md", rel)
+		}
+	}
+}
+
+func TestExamplesDirMatchesSpecification(t *testing.T) {
+	root := repoRoot(t)
+	examplesMD := filepath.Join(root, "docs", "spec", "06-examples.md")
+	for _, rel := range []string{
+		"examples/connected.yaml",
+		"examples/disconnected.yaml",
+		"examples/request.json",
+		"examples/events.jsonl",
+		"examples/ready.json",
+		"examples/draft.json",
+	} {
+		expected := extractFencedBlock(t, examplesMD, rel) + "\n"
+		actual, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if string(actual) != expected {
+			t.Fatalf("%s differs from docs/spec/06-examples.md", rel)
 		}
 	}
 }
 
 func TestExamplesValidateAgainstContracts(t *testing.T) {
 	root := repoRoot(t)
-	examplesMD := filepath.Join(root, "Maintainer-Agents", "06-examples.md")
+	examplesMD := filepath.Join(root, "docs", "spec", "06-examples.md")
 
 	v, err := NewValidatorFromDir(filepath.Join(root, "contracts"))
 	if err != nil {
@@ -120,7 +142,7 @@ func TestStrictYAMLRejections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewValidatorFromDir: %v", err)
 	}
-	examplesMD := filepath.Join(root, "Maintainer-Agents", "06-examples.md")
+	examplesMD := filepath.Join(root, "docs", "spec", "06-examples.md")
 	valid := extractFencedBlock(t, examplesMD, "examples/disconnected.yaml")
 
 	tests := []struct {
@@ -178,7 +200,7 @@ func TestNegativeContractCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewValidatorFromDir: %v", err)
 	}
-	examplesMD := filepath.Join(root, "Maintainer-Agents", "06-examples.md")
+	examplesMD := filepath.Join(root, "docs", "spec", "06-examples.md")
 	connected := extractFencedBlock(t, examplesMD, "examples/connected.yaml")
 	disconnected := extractFencedBlock(t, examplesMD, "examples/disconnected.yaml")
 	readyJSON := extractFencedBlock(t, examplesMD, "examples/ready.json")
@@ -244,7 +266,7 @@ func TestEffectivePolicyResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewValidatorFromDir: %v", err)
 	}
-	examplesMD := filepath.Join(root, "Maintainer-Agents", "06-examples.md")
+	examplesMD := filepath.Join(root, "docs", "spec", "06-examples.md")
 	manifest, err := v.ParseManifest([]byte(extractFencedBlock(t, examplesMD, "examples/disconnected.yaml")))
 	if err != nil {
 		t.Fatalf("ParseManifest: %v", err)

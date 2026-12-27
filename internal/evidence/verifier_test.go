@@ -24,7 +24,7 @@ func repoRoot(t *testing.T) string {
 
 func setupGitFixture(t *testing.T, fixtureName string) (string, string) {
 	t.Helper()
-	src := filepath.Join(repoRoot(t), "testdata", "fixtures", fixtureName)
+	src := filepath.Join(repoRoot(t), "tests", "testdata", "fixtures", fixtureName)
 	dst := filepath.Join(t.TempDir(), "repo")
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {

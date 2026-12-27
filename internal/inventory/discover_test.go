@@ -68,7 +68,7 @@ func repoRoot(t *testing.T) string {
 func TestDiscoverReadOnlyDeterministicOrdersFixture(t *testing.T) {
 	ctx := context.Background()
 	root := repoRoot(t)
-	repoDir := initFixtureGitRepo(t, filepath.Join(root, "testdata", "fixtures", "orders-py"))
+	repoDir := initFixtureGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "orders-py"))
 
 	v, err := policy.NewEmbeddedValidator()
 	if err != nil {
@@ -80,7 +80,7 @@ func TestDiscoverReadOnlyDeterministicOrdersFixture(t *testing.T) {
 		Engines: map[string]policy.EngineBinding{
 			"local-worker": {
 				AdapterType:      "executable",
-				Command:          []string{filepath.Join(root, "testdata", "adapters", "fixture-agent.py")},
+				Command:          []string{filepath.Join(root, "tests", "testdata", "adapters", "fixture-agent.py")},
 				Sandbox:          "bwrap",
 				NetworkPolicy:    "deny",
 				ModelDestination: "local-only",
@@ -157,7 +157,7 @@ func TestDiscoverReadOnlyDeterministicOrdersFixture(t *testing.T) {
 func TestDiscoverDirtyTreeNeverRunsProjectScriptsAndDetectsMissingDB(t *testing.T) {
 	ctx := context.Background()
 	root := repoRoot(t)
-	repoDir := initFixtureGitRepo(t, filepath.Join(root, "testdata", "fixtures", "dirty-py"))
+	repoDir := initFixtureGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "dirty-py"))
 
 	// Make working tree dirty with an untracked file and modified tracked file, plus an outside symlink.
 	if err := os.WriteFile(filepath.Join(repoDir, "UNTRACKED.txt"), []byte("dirty"), 0o644); err != nil {

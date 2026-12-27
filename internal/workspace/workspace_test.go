@@ -72,7 +72,7 @@ func repoRoot(t *testing.T) string {
 func TestWorktreeIsolationIgnoresDirtyCheckoutAndHooks(t *testing.T) {
 	ctx := context.Background()
 	root := repoRoot(t)
-	repoDir, base := setupGitRepo(t, filepath.Join(root, "testdata", "fixtures", "orders-py"))
+	repoDir, base := setupGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "orders-py"))
 
 	// Plant dirty user edits and a malicious post-checkout hook inside user's repo.
 	if err := os.WriteFile(filepath.Join(repoDir, "src", "orders", "pagination.py"), []byte("# DIRTY USER CHANGE\n"), 0o644); err != nil {
@@ -117,7 +117,7 @@ func TestSandboxBlocksHostSentinelsAndStripsSecrets(t *testing.T) {
 	}
 	ctx := context.Background()
 	root := repoRoot(t)
-	repoDir, base := setupGitRepo(t, filepath.Join(root, "testdata", "fixtures", "orders-py"))
+	repoDir, base := setupGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "orders-py"))
 
 	stateDir := t.TempDir()
 	ws, err := PrepareSandboxWorkspace(ctx, stateDir, repoDir, base, "run-sec")
@@ -142,7 +142,7 @@ func TestSandboxBlocksHostSentinelsAndStripsSecrets(t *testing.T) {
 		WorkDir:        ws.WorkDir,
 		ScratchDir:     ws.ScratchDir,
 		TimeoutSeconds: 10,
-		ExtraROPaths:   []string{filepath.Join(root, "testdata", "adapters")},
+		ExtraROPaths:   []string{filepath.Join(root, "tests", "testdata", "adapters")},
 		Env: map[string]string{
 			"MAINTAINER_FIXTURE_MODE":  "probe-sentinel",
 			"MAINTAINER_TEST_SENTINEL": sentinelPath,
@@ -150,7 +150,7 @@ func TestSandboxBlocksHostSentinelsAndStripsSecrets(t *testing.T) {
 	}
 
 	reqJSON := `{"version":1,"taskId":"t1","runId":"run-sec","base":"` + base + `","mode":"implement","writePaths":["src/orders"],"objective":"probe","contextRefs":[],"limits":{"remainingSeconds":10,"remainingAttempts":1,"maxOutputBytes":65536}}`
-	res, err := RunInSandbox(ctx, execCfg, []string{"python3", filepath.Join(root, "testdata", "adapters", "fixture-agent.py")}, []byte(reqJSON))
+	res, err := RunInSandbox(ctx, execCfg, []string{"python3", filepath.Join(root, "tests", "testdata", "adapters", "fixture-agent.py")}, []byte(reqJSON))
 	if err != nil {
 		t.Fatalf("RunInSandbox: %v (stderr=%s)", err, res.Stderr)
 	}
@@ -174,7 +174,7 @@ func TestSandboxBlocksHostSentinelsAndStripsSecrets(t *testing.T) {
 func TestCollectDiffEnforcesWritePathsAndRejectsSymlinkEscapes(t *testing.T) {
 	ctx := context.Background()
 	root := repoRoot(t)
-	repoDir, base := setupGitRepo(t, filepath.Join(root, "testdata", "fixtures", "orders-py"))
+	repoDir, base := setupGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "orders-py"))
 
 	stateDir := t.TempDir()
 	ws, err := PrepareSandboxWorkspace(ctx, stateDir, repoDir, base, "run-diff")

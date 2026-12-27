@@ -8,11 +8,11 @@
 
 **Tech Stack:** Go 1.27.2, `gopkg.in/yaml.v3` v3.0.1, `github.com/santhosh-tekuri/jsonschema/v6` v6.0.3, `modernc.org/sqlite` v1.60.1, `github.com/google/uuid` v1.6.0, Git 2.43, Bubblewrap 0.9.0 / Podman 4.9.3, Python 3 / pytest (fixtures).
 
-**Spec:** `Maintainer-Agents/01-product-requirements.md`, `02-technical-design.md`, `03-roadmap-and-backlog.md`, `04-acceptance-and-release.md`, `06-examples.md`, `07-schemas.md`, `08-validation.md`.
+**Spec:** `docs/spec/01-product-requirements.md`, `02-technical-design.md`, `03-roadmap-and-backlog.md`, `04-acceptance-and-release.md`, `06-examples.md`, `07-schemas.md`, `08-validation.md`.
 
 ## Global Constraints
 - Go module `github.com/RavaniRoshan/maintai`; packages live under `internal/<id>` with colocated `*_test.go` files.
-- Canonical schemas in `contracts/` must remain byte-identical to fenced JSON blocks in `Maintainer-Agents/07-schemas.md`.
+- Canonical schemas in `contracts/` must remain byte-identical to fenced JSON blocks in `docs/spec/07-schemas.md`.
 - Exit codes: `0` success, `2` invalid arguments/config, `3` missing capability, `4` authorization denied/required, `5` resource limit, `6` verification/execution blocked, `7` external state uncertain.
 - Global `--json` emits structured JSON on stdout, diagnostics on stderr, never prompts interactively.
 - Never execute repo code, git hooks, filters, or network calls during `init`, `validate`, or `plan`.
@@ -29,10 +29,10 @@
 
 ### Task 1 (B01 + B02): Pilot Fixtures & Environment Profile Probes
 **Files:**
-- Create: `testdata/fixtures/orders-py/...` (buggy pagination repo factory files + held-out oracle `testdata/oracles/orders-py/` + direct-agent baseline log)
-- Create: `testdata/fixtures/dirty-py/...` (dirty repo with misleading `Makefile`/setup script and missing DB hint for T01)
-- Create: `testdata/fixtures/broken-import/...` (fixture triggering missing-module setup error for T09)
-- Create: `testdata/adapters/fixture-agent.py` (deterministic Adapter v1 executable test double covering `orders-py`, tampered-test, unreproduced-draft, malformed-stream, timeout/cancel cases)
+- Create: `tests/testdata/fixtures/orders-py/...` (buggy pagination repo factory files + held-out oracle `tests/testdata/oracles/orders-py/` + direct-agent baseline log)
+- Create: `tests/testdata/fixtures/dirty-py/...` (dirty repo with misleading `Makefile`/setup script and missing DB hint for T01)
+- Create: `tests/testdata/fixtures/broken-import/...` (fixture triggering missing-module setup error for T09)
+- Create: `tests/testdata/adapters/fixture-agent.py` (deterministic Adapter v1 executable test double covering `orders-py`, tampered-test, unreproduced-draft, malformed-stream, timeout/cancel cases)
 - Create: `docs/B02-PROFILE-PROBES.md`
 - Test: `testdata/fixtures_test.go` (verifies base `orders-py` passes existing tests, fails oracle test; patched oracle passes all)
 

@@ -11,7 +11,7 @@ Host environment probes (B02) show:
 - `bubblewrap` (`bwrap 0.9.0`) is installed and verified working with `--unshare-net --ro-bind ... --dev /dev --proc /proc`.
 - `codex-cli 0.180.0` is installed locally.
 
-Additionally, `Maintainer-Agents/02-technical-design.md` (§19, §21) requires:
+Additionally, `docs/spec/02-technical-design.md` (§19, §21) requires:
 1. Disposable worktree + isolated execution with network denial and denied access to host home/checkout `.git`/secrets.
 2. Independent counterfactual verification splitting candidate edits into behavior fix `P` and regression test `T`, running `B`, `B+T`, and `B+P+T` in separate fresh environments, and rejecting weakened or deleted baseline tests.
 

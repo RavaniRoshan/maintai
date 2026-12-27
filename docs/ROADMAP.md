@@ -1,6 +1,6 @@
 # Roadmap
 
-Aligned with `Maintainer-Agents/03-roadmap-and-backlog.md`:
+Aligned with `docs/spec/03-roadmap-and-backlog.md`:
 
 - **M0 · Feasibility (B01–B02):** Controlled pilot fixtures, held-out oracle, environment & engine profile probes.
 - **M1 · Vertical Proof (B03–B10):** Working local `init` -> `validate` -> `plan` -> `apply` -> `solve --file` -> `status` -> `logs` vertical slice with counterfactual V3 verification, isolation, and local delivery bundle.

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "taskId": "t_142",
+  "runId": "r_03",
+  "base": "1111111111111111111111111111111111111111",
+  "mode": "implement",
+  "writePaths": [
+    "src/orders",
+    "tests/orders"
+  ],
+  "objective": "Keep the final record when an order page contains exactly 100 results. Add a failing regression test.",
+  "contextRefs": [
+    "issue-142",
+    "obs-007"
+  ],
+  "limits": {
+    "remainingSeconds": 900,
+    "remainingAttempts": 2,
+    "maxOutputBytes": 1048576
+  }
+}

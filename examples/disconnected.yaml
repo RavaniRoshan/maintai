@@ -1,0 +1,26 @@
+apiVersion: maintainer/v1
+kind: Maintainer
+metadata:
+  name: orders
+spec:
+  mode: oneshot
+  source: local
+  agents:
+    - name: orders
+      engine: local-worker
+      instructions: Repair order pagination with regression tests.
+      writePaths: [src/orders, tests/orders]
+      triggers: [manual]
+      authorization: trusted
+      checks: [orders-unit]
+      limits:
+        taskSeconds: 1800
+        maxAttempts: 3
+        maxRevisions: 5
+        maxParallel: 1
+  verification:
+    readyMinimum: V3
+    allowDraft: true
+  memory:
+    observations: scoped
+    skills: approved

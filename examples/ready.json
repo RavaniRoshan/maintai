@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "taskId": "t_142",
+  "runId": "r_03",
+  "base": "1111111111111111111111111111111111111111",
+  "candidateTree": "2222222222222222222222222222222222222222",
+  "environmentRef": "env-orders-01",
+  "witnessRef": "test-final-row-100",
+  "baseWitness": "expected-failure",
+  "candidateWitness": "pass",
+  "existingFailures": [],
+  "newFailures": [],
+  "suiteIntact": true,
+  "requiredChecksPassed": true,
+  "integrationPassed": false,
+  "grade": "V3",
+  "disposition": "ready",
+  "gaps": []
+}

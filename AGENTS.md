@@ -3,12 +3,12 @@
 This repository implements **Maintainer Agents**, an open-source, self-hostable runtime that turns authorized bug reports into independently verified patches or pull requests.
 
 ## Source of Truth
-- Canonical product & technical specifications live untouched under `Maintainer-Agents/`:
-  - `Maintainer-Agents/01-product-requirements.md` (R01–R24)
-  - `Maintainer-Agents/02-technical-design.md` (architecture, module map, CLI, security, verification)
-  - `Maintainer-Agents/03-roadmap-and-backlog.md` (B01–B18)
-  - `Maintainer-Agents/04-acceptance-and-release.md` (T01–T24)
-  - `Maintainer-Agents/06-examples.md`, `07-schemas.md`, `08-validation.md`
+- Canonical product & technical specifications live untouched under `docs/spec/`:
+  - `docs/spec/01-product-requirements.md` (R01–R24)
+  - `docs/spec/02-technical-design.md` (architecture, module map, CLI, security, verification)
+  - `docs/spec/03-roadmap-and-backlog.md` (B01–B18)
+  - `docs/spec/04-acceptance-and-release.md` (T01–T24)
+  - `docs/spec/06-examples.md`, `07-schemas.md`, `08-validation.md`
 - Project progress, architectural decisions, and session handoff docs live in `docs/`:
   - `docs/PROJECT-STATUS.md`
   - `docs/ROADMAP.md`
@@ -18,7 +18,7 @@ This repository implements **Maintainer Agents**, an open-source, self-hostable 
   - `docs/adr/`
 
 ## Architecture & Module Boundaries
-Follow the strict unidirectional dependency hierarchy in `Maintainer-Agents/02-technical-design.md` (§12):
+Follow the strict unidirectional dependency hierarchy in `docs/spec/02-technical-design.md` (§12):
 - `internal/core` -> domain records, typed errors, exit codes (`0,2,3,4,5,6,7`), clock
 - `internal/state` -> SQLite transactions (`modernc.org/sqlite`), migrations, leases, artifacts, outbox, audit
 - `internal/policy` -> strict YAML AST checking, Draft 2020-12 schema validation, path/cron rules, installation bindings, effective policy

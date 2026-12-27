@@ -25,7 +25,7 @@ func repoRoot(t *testing.T) string {
 func initOrdersRepo(t *testing.T) (string, string) {
 	t.Helper()
 	root := repoRoot(t)
-	src := filepath.Join(root, "testdata", "fixtures", "orders-py")
+	src := filepath.Join(root, "tests", "testdata", "fixtures", "orders-py")
 	dst := filepath.Join(t.TempDir(), "repo")
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -77,7 +77,7 @@ func TestExecutableAdapterRunsProtocolAndRejectsMalformed(t *testing.T) {
 	}
 	defer ws.Cleanup()
 
-	adapterScript := filepath.Join(root, "testdata", "adapters", "fixture-agent.py")
+	adapterScript := filepath.Join(root, "tests", "testdata", "adapters", "fixture-agent.py")
 	binding := policy.EngineBinding{
 		AdapterType:   "executable",
 		Command:       []string{"python3", adapterScript},
@@ -86,7 +86,7 @@ func TestExecutableAdapterRunsProtocolAndRejectsMalformed(t *testing.T) {
 		Env:           map[string]string{"MAINTAINER_FIXTURE_MODE": "fix-orders"},
 	}
 
-	adapter := NewExecutableAdapter(v, []string{filepath.Join(root, "testdata", "adapters")})
+	adapter := NewExecutableAdapter(v, []string{filepath.Join(root, "tests", "testdata", "adapters")})
 	caps, err := adapter.Probe(ctx, binding)
 	if err != nil || caps.ProtocolVersion != 1 {
 		t.Fatalf("Probe: %+v err=%v", caps, err)

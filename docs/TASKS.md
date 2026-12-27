@@ -1,9 +1,9 @@
 # Tasks
 
-Active work queue tracked against `Maintainer-Agents/03-roadmap-and-backlog.md`:
+Active work queue tracked against `docs/spec/03-roadmap-and-backlog.md`:
 
 - [x] Initialize git repository, Go module (`go.mod`), `Makefile`, `.gitignore`, `AGENTS.md`, ADRs, and project memory layout.
-- [x] **B01 (Fixture):** Controlled pilot fixture (`testdata/fixtures/orders-py`), held-out oracle (`testdata/oracles/orders-py/`), `dirty-py`, `broken-import`, and deterministic adapter (`testdata/adapters/fixture-agent.py`).
+- [x] **B01 (Fixture):** Controlled pilot fixture (`tests/testdata/fixtures/orders-py`), held-out oracle (`tests/testdata/oracles/orders-py/`), `dirty-py`, `broken-import`, and deterministic adapter (`tests/testdata/adapters/fixture-agent.py`).
 - [x] **B02:** Execute and document host capability/profile probes (`docs/B02-PROFILE-PROBES.md`).
 - [x] **B03:** Extract `contracts/*.schema.json` and build `internal/core` + `internal/policy` with TDD.
 - [x] **B04:** Build `internal/state` (SQLite schema migrations, store, artifact store) with TDD.

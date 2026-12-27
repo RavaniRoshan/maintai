@@ -7,9 +7,9 @@
 
 | Item | Name | Status | Notes / Verification |
 | --- | --- | --- | --- |
-| B01 | Pilot fixture | Done (Fixture) | `testdata/fixtures/orders-py` + held-out oracle `testdata/oracles/orders-py/test_oracle_pagination.py`; `dirty-py` and `broken-import` fixtures added. Live external repo pilot remains open. |
+| B01 | Pilot fixture | Done (Fixture) | `tests/testdata/fixtures/orders-py` + held-out oracle `tests/testdata/oracles/orders-py/test_oracle_pagination.py`; `dirty-py` and `broken-import` fixtures added. Live external repo pilot remains open. |
 | B02 | Profile probes | Done | Probed Go 1.27.2, `staticcheck`, Git 2.43, Python 3.12 / pytest 9.0.3, `bwrap` 0.9.0, Podman 4.9.3, Docker (unavailable), `codex-cli` 0.180.0 (`docs/B02-PROFILE-PROBES.md`). |
-| B03 | Contracts | Done | `contracts/*.schema.json` verified byte-identical to `Maintainer-Agents/07-schemas.md`; strict YAML AST, Draft 2020-12 validation, path/cron rules, and effective policy resolution tested in `internal/policy`. |
+| B03 | Contracts | Done | `contracts/*.schema.json` verified byte-identical to `docs/spec/07-schemas.md`; strict YAML AST, Draft 2020-12 validation, path/cron rules, and effective policy resolution tested in `internal/policy`. |
 | B04 | Local state | Done | `internal/state` implements SQLite WAL + `foreign_keys` migrations, idempotent `ApplyPlan`, canonical task dedup, lease fencing tokens, outbox, redacted audit, and SHA-256 artifacts. |
 | B05 | Discovery | Done | `internal/inventory` runs read-only tracked discovery without hooks/scripts, detects missing service hints, generates deterministic plans, and refuses unconsented overwrites on `--export`. |
 | B06 | Isolated worker | Done | `internal/workspace` clones isolated bare mirrors, materializes `.git`-free snapshots, runs `bwrap --unshare-net --unshare-pid` (plus `podman`/`docker` builders), enforces `writePaths`, rejects symlinks. |

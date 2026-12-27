@@ -19,4 +19,4 @@
 
 ## Qualification Implications
 1. Primary verifiable local sandbox on this workstation today is `bwrap` (`--unshare-net`), while `podman` and `docker` drivers remain supported in `internal/workspace` whenever an OCI image and daemon are configured.
-2. Codex CLI (`0.180.0`) adapter translation is validated against documented flags (`codex exec --json --ephemeral --sandbox ... -`) and a structured event stream harness, while full end-to-end offline execution uses the protocol v1 `ExecutableAdapter` against `testdata/adapters/fixture-agent.py` until a local model server or authorized Codex API session is explicitly enabled.
+2. Codex CLI (`0.180.0`) adapter translation is validated against documented flags (`codex exec --json --ephemeral --sandbox ... -`) and a structured event stream harness, while full end-to-end offline execution uses the protocol v1 `ExecutableAdapter` against `tests/testdata/adapters/fixture-agent.py` until a local model server or authorized Codex API session is explicitly enabled.
