@@ -176,3 +176,96 @@ func TestCodexAdapterBuildsControlledCommandAndNormalizesEvents(t *testing.T) {
 		t.Fatalf("unexpected normalized events: %+v", events)
 	}
 }
+
+func TestCodexAdapterProbeAndExecuteInBwrap(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bwrap unavailable")
+	}
+	ctx := context.Background()
+	v, err := policy.NewEmbeddedValidator()
+	if err != nil {
+		t.Fatalf("NewEmbeddedValidator: %v", err)
+	}
+	adapter := NewCodexAdapter(v)
+
+	// If real codex CLI is installed, verify Probe passes against `codex exec --help` without API calls.
+	if realCodex, lookErr := exec.LookPath("codex"); lookErr == nil {
+		caps, pErr := adapter.Probe(ctx, policy.EngineBinding{Command: []string{realCodex}})
+		if pErr != nil || caps.Engine != "codex" || caps.ProtocolVersion != 1 {
+			t.Fatalf("real codex Probe failed: %+v err=%v", caps, pErr)
+		}
+	}
+
+	// Deterministic executable stub implementing `codex exec --help` and `codex exec --json ... -`.
+	stubDir := t.TempDir()
+	stubPath := filepath.Join(stubDir, "codex-stub")
+	stubScript := `#!/usr/bin/env python3
+import sys, json
+if len(sys.argv) >= 3 and sys.argv[1] == "exec" and "--help" in sys.argv:
+    print("Usage: codex exec --json --ephemeral --sandbox workspace-write --ignore-user-config --ignore-rules")
+    sys.exit(0)
+prompt = sys.stdin.read()
+if "FORCE_FAIL" in prompt:
+    print(json.dumps({"type": "error", "message": "failed bearer Bearer sk-proj-Secret1234567890abcd"}))
+    sys.exit(1)
+print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "Patched pagination safely"}}))
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 111, "output_tokens": 22}}))
+`
+	if err := os.WriteFile(stubPath, []byte(stubScript), 0o755); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+
+	repoDir, base := initOrdersRepo(t)
+	ws, err := workspace.PrepareSandboxWorkspace(ctx, t.TempDir(), repoDir, base, "run-codex-stub")
+	if err != nil {
+		t.Fatalf("PrepareSandboxWorkspace: %v", err)
+	}
+	defer ws.Cleanup()
+
+	binding := policy.EngineBinding{
+		AdapterType:      "codex",
+		Command:          []string{stubPath},
+		Sandbox:          "bwrap",
+		NetworkPolicy:    "deny",
+		ModelDestination: "local-only",
+	}
+	caps, err := adapter.Probe(ctx, binding)
+	if err != nil || !caps.SupportsCancellation {
+		t.Fatalf("stub Probe failed: %+v err=%v", caps, err)
+	}
+
+	req := core.AdapterRequest{
+		Version:     1,
+		TaskID:      "t_codex",
+		RunID:       "r_codex",
+		Base:        base,
+		Mode:        core.ModeImplement,
+		WritePaths:  []string{"src/orders"},
+		Objective:   "Implement fix",
+		ContextRefs: []string{"issue-142"},
+		Limits:      core.AdapterLimits{RemainingSeconds: 20, RemainingAttempts: 1, MaxOutputBytes: 65536},
+	}
+
+	// Place stub inside isolated temp $HOME/.local/bin which buildBwrapArgs mounts read-only cleanly.
+	localBin := filepath.Join(t.TempDir(), ".local", "bin")
+	_ = os.MkdirAll(localBin, 0o755)
+	localStub := filepath.Join(localBin, "codex-stub")
+	_ = os.WriteFile(localStub, []byte(stubScript), 0o755)
+	t.Setenv("HOME", filepath.Dir(filepath.Dir(localBin)))
+	binding.Command = []string{localStub}
+
+	execRes, err := adapter.Execute(ctx, binding, ws, req)
+	if err != nil {
+		t.Fatalf("CodexAdapter.Execute failed: %v (stderr=%s)", err, execRes.Stderr)
+	}
+	if execRes.TerminalOutcome != "proposed" || execRes.Usage == nil || execRes.Usage.InputTokens != 111 {
+		t.Fatalf("unexpected CodexAdapter result: %+v", execRes)
+	}
+
+	failReq := req
+	failReq.Objective = "FORCE_FAIL"
+	if _, err := adapter.Execute(ctx, binding, ws, failReq); core.ExitCodeOf(err) != core.ExitBlocked || strings.Contains(err.Error(), "Secret123456") {
+		t.Fatalf("expected redacted ExitBlocked on FORCE_FAIL, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+}

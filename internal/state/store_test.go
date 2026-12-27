@@ -377,4 +377,87 @@ func TestV2PathLocksEventsIdempotencyAndBackupRestore(t *testing.T) {
 	if err != nil || reloadedTask.TaskID != "t1" {
 		t.Fatalf("expected restored task t1, got %+v err=%v", reloadedTask, err)
 	}
+
+	// Verify direct v1+v2 helpers: SetDaemonRuntime, cursors, schedules, memories, skills, ledger, evidence invalidation.
+	if err := st.SetDaemonRuntime(ctx, 12345, filepath.Join(tmp, "m.sock")); err != nil {
+		t.Fatalf("SetDaemonRuntime: %v", err)
+	}
+	if _, err := st.GetRepository(ctx, "repo-1"); err != nil {
+		t.Fatalf("GetRepository: %v", err)
+	}
+	if err := st.SetCursor(ctx, "gh_etag", `"v1"`); err != nil {
+		t.Fatalf("SetCursor: %v", err)
+	}
+	if cur, err := st.GetCursor(ctx, "gh_etag"); err != nil || cur != `"v1"` {
+		t.Fatalf("GetCursor: %q err=%v", cur, err)
+	}
+	if isNew, err := st.RecordEventIfNew(ctx, EventRecord{EventID: "e1", SourceID: "gh:r", LogicalKey: "lk1", Status: "ok"}); err != nil || !isNew {
+		t.Fatalf("RecordEventIfNew 1: %v err=%v", isNew, err)
+	}
+	if isNew2, _ := st.RecordEventIfNew(ctx, EventRecord{EventID: "e2", SourceID: "gh:r", LogicalKey: "lk1", Status: "ok"}); isNew2 {
+		t.Fatal("expected duplicate event rejected")
+	}
+	if err := st.UpsertSchedule(ctx, ScheduleRecord{ScheduleKey: "s1", RepoID: "repo-1", AgentName: "a1", CronExpr: "*/15 * * * *"}); err != nil {
+		t.Fatalf("UpsertSchedule: %v", err)
+	}
+	if scheds, err := st.ListSchedules(ctx, "repo-1"); err != nil || len(scheds) != 1 {
+		t.Fatalf("ListSchedules: %+v err=%v", scheds, err)
+	}
+	if _, err := st.AcquireLease(ctx, "t1", "r1", "verify", "executable", "", time.Minute); err != nil {
+		t.Fatalf("AcquireLease r1: %v", err)
+	}
+	if err := st.SaveEvidence(ctx, EvidenceRecord{EvidenceID: "ev1", TaskID: "t1", RunID: "r1", BaseRev: t1.BaseRev, CandidateTree: strings.Repeat("b", 40), Grade: core.GradeV3, Disposition: core.DispositionReady, Valid: true, EvidenceJSON: "{}"}); err != nil {
+		t.Fatalf("SaveEvidence: %v", err)
+	}
+	if latest, err := st.LatestEvidence(ctx, "t1"); err != nil || latest.EvidenceID != "ev1" {
+		t.Fatalf("LatestEvidence: %+v err=%v", latest, err)
+	}
+	if n, err := st.InvalidateEvidenceForRepo(ctx, "repo-1", strings.Repeat("c", 40), "moved"); err != nil || n != 1 {
+		t.Fatalf("InvalidateEvidenceForRepo: n=%d err=%v", n, err)
+	}
+	if err := st.UpdateTaskRemoteMarker(ctx, "t1", "pr#99"); err != nil {
+		t.Fatalf("UpdateTaskRemoteMarker: %v", err)
+	}
+	cost0 := int64(50)
+	if err := st.RecordLedger(ctx, LedgerRecord{LedgerID: "l1", TaskID: "t1", RunID: "r1", Kind: "adapter", ReservedSeconds: 10, UsedSeconds: 5, CostMicrosUSD: &cost0, Settled: true}); err != nil {
+		t.Fatalf("RecordLedger: %v", err)
+	}
+	if err := st.ReserveBudget(ctx, "res1", "t1", "r2", 30, 100, 0); err != nil {
+		t.Fatalf("ReserveBudget: %v", err)
+	}
+	if err := st.ReleaseReservation(ctx, "t1", "r2"); err != nil {
+		t.Fatalf("ReleaseReservation: %v", err)
+	}
+	cost := int64(250)
+	if err := st.ReserveBudget(ctx, "res2", "t1", "r3", 20, 100, 500); err != nil {
+		t.Fatalf("ReserveBudget costed: %v", err)
+	}
+	if err := st.SettleReservation(ctx, "t1", "r3", 10, 100, 40, &cost); err != nil {
+		t.Fatalf("SettleReservation costed: %v", err)
+	}
+	if err := st.SettleReservation(ctx, "t1", "r4", 5, 50, 20, nil); err != nil {
+		t.Fatalf("SettleReservation unknown cost: %v", err)
+	}
+	if err := st.ReserveBudget(ctx, "res3", "t1", "r5", 10, 100, 500); core.ExitCodeOf(err) != core.ExitResourceLimit {
+		t.Fatalf("expected ExitResourceLimit on unknown cost under ceiling, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+	if _, _, err := st.CreateOrGetOutbox(ctx, OutboxRecord{OutboxID: "ob_s", SideEffectKey: "sk_s", TaskID: "t1", Operation: "publish-pr", Status: "uncertain", ResultJSON: "{}"}); err != nil {
+		t.Fatalf("CreateOrGetOutbox: %v", err)
+	}
+	if obs, err := st.ListOutboxByStatus(ctx, "uncertain"); err != nil || len(obs) != 1 {
+		t.Fatalf("ListOutboxByStatus: %+v err=%v", obs, err)
+	}
+	_ = st.MarkOutboxComplete(ctx, "ob_s", "completed", "{}")
+	if cnt, err := st.ActiveLeaseCount(ctx); err != nil || cnt < 0 {
+		t.Fatalf("ActiveLeaseCount: %d err=%v", cnt, err)
+	}
+	_ = st.InsertMemory(ctx, MemoryRecord{MemoryID: "m1", RepoID: "repo-1", Component: "c", Principal: "p", DataClass: "internal", ModelDest: "local-only", Kind: "observation", Title: "t", Body: "b"})
+	if mems, err := st.QueryMemories(ctx, "repo-1", "c", "p", "internal", "local-only", 10); err != nil || len(mems) != 1 {
+		t.Fatalf("QueryMemories: %+v err=%v", mems, err)
+	}
+	_ = st.UpsertSkillGrant(ctx, SkillGrantRecord{SkillID: "sk1", RepoID: "repo-1", Name: "smoke", Version: "1.0.0", ContentDigest: "sha256:abc", Status: "approved"})
+	if sk, err := st.GetSkillGrant(ctx, "repo-1", "smoke"); err != nil || sk.Status != "approved" {
+		t.Fatalf("GetSkillGrant: %+v err=%v", sk, err)
+	}
+	_ = st.MarkSkillGrantStale(ctx, "repo-1", "smoke")
 }

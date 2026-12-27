@@ -338,3 +338,52 @@ func TestEffectivePolicyResolution(t *testing.T) {
 		t.Fatalf("expected MaxRevisions preserved at 5 when installation MaxLimits unset, got %d", effZero.Limits.MaxRevisions)
 	}
 }
+
+func TestEmbeddedValidatorLoadInstallationAndPathGuards(t *testing.T) {
+	v, err := NewEmbeddedValidator()
+	if err != nil {
+		t.Fatalf("NewEmbeddedValidator: %v", err)
+	}
+	req := core.AdapterRequest{
+		Version:     1,
+		TaskID:      "t_1",
+		RunID:       "r_1",
+		Base:        strings.Repeat("a", 40),
+		Mode:        core.ModeImplement,
+		WritePaths:  []string{"src/orders"},
+		Objective:   "Fix bug",
+		ContextRefs: []string{"issue-1"},
+		Limits:      core.AdapterLimits{RemainingSeconds: 60, RemainingAttempts: 1, MaxOutputBytes: 4096},
+	}
+	if err := v.ValidateRequest(req); err != nil {
+		t.Fatalf("ValidateRequest valid failed: %v", err)
+	}
+	ev := core.VerificationEvidence{
+		Version: 1, TaskID: "t_1", RunID: "r_1", Base: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40),
+		EnvironmentRef: "bwrap", WitnessRef: "w1", BaseWitness: core.BaseExpectedFailure, CandidateWitness: core.CandidatePass,
+		ExistingFailures: []string{}, NewFailures: []string{}, SuiteIntact: true, RequiredChecksPassed: true,
+		Grade: core.GradeV3, Disposition: core.DispositionReady, Gaps: []string{},
+	}
+	if err := v.ValidateEvidence(ev); err != nil {
+		t.Fatalf("ValidateEvidence valid failed: %v", err)
+	}
+
+	if !IsPathAllowed("src/orders/pagination.py", []string{"src/orders"}, DefaultProtectedPaths) {
+		t.Fatal("expected src/orders/pagination.py allowed")
+	}
+	if IsPathAllowed(".git/config", []string{".git"}, DefaultProtectedPaths) || IsPathAllowed("../etc/passwd", []string{"src"}, DefaultProtectedPaths) {
+		t.Fatal("expected protected/traversal paths denied")
+	}
+
+	instDir := t.TempDir()
+	instPath := filepath.Join(instDir, "installation.yaml")
+	_ = os.WriteFile(instPath, []byte("version: 1\nengines:\n  local:\n    adapterType: executable\n    command: [echo]\n    sandbox: bwrap\n    networkPolicy: deny\n    modelDestination: local-only\n"), 0o600)
+	if cfg, err := LoadInstallation(instPath); err != nil || cfg.Version != 1 || len(cfg.ProtectedPaths) == 0 {
+		t.Fatalf("LoadInstallation valid failed: %+v err=%v", cfg, err)
+	}
+	badPath := filepath.Join(instDir, "bad.yaml")
+	_ = os.WriteFile(badPath, []byte("version: 2\nunknownKey: true\n"), 0o600)
+	if _, err := LoadInstallation(badPath); core.ExitCodeOf(err) != core.ExitInvalidInput {
+		t.Fatalf("expected ExitInvalidInput for bad installation config, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+}

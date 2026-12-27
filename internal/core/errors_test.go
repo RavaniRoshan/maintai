@@ -76,3 +76,39 @@ func TestClockUTC(t *testing.T) {
 		t.Fatalf("expected UTC location, got %s", now.Location())
 	}
 }
+
+func TestWrapBlockedUnwrapAndRedactEvidence(t *testing.T) {
+	cause := errors.New("disk i/o failed")
+	w := WrapBlocked("io_err", "write failed", cause)
+	if !errors.Is(w, cause) || w.Unwrap() != cause {
+		t.Fatalf("expected Unwrap to expose cause, got %v", w.Unwrap())
+	}
+	if !contains(w.Error(), "disk i/o failed") {
+		t.Fatalf("unexpected Error() formatting: %q", w.Error())
+	}
+
+	ev := VerificationEvidence{
+		EnvironmentRef:   "bwrap-sk-proj-secret1234567890abcdef",
+		WitnessRef:       "pytest-ghp_SecretTokenValue123456",
+		ExistingFailures: []string{"auth https://bot:topsecret@git.example/repo failed"},
+		NewFailures:      []string{"Bearer SECRET_BEARER_VALUE"},
+		Gaps:             []string{"github_pat_1234567890abcdef1234567890"},
+	}
+	red := RedactEvidence(ev)
+	for _, s := range []string{red.EnvironmentRef, red.WitnessRef, red.ExistingFailures[0], red.NewFailures[0], red.Gaps[0]} {
+		for _, tok := range []string{"secret1234", "SecretTokenValue", "topsecret", "SECRET_BEARER_VALUE", "github_pat_"} {
+			if contains(s, tok) {
+				t.Fatalf("RedactEvidence leaked %q in %q", tok, s)
+			}
+		}
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

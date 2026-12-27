@@ -1,18 +1,17 @@
 # Session Handoff
 
 **Date:** 2026-12-27
-**Session:** 3 (Runtime Wiring, Rootless Podman Qualification, §34 Release Blockers & Packaging)
+**Session:** 4 (Full Test-Suite Construction, Podman Full-Cycle E2E & Bug Discovery)
 
-## Implemented State
-All software runtime integration, Podman sandbox qualification (`linux/amd64`), §34 release-blocker failure drills, and open-source packaging prerequisites are complete and verified:
-- **Runtime Knowledge, Skills & Redaction (`internal/core`, `internal/runtime`, `internal/delivery`):** `prepareKnowledgeAndVerifySkills` runs `VerifySkillTrust`, injects approved `.maintainer/knowledge/` docs + scoped redacted `Untrusted: true` observations, and records post-run observations; `ReleaseReservation` prevents pre-flight gate failures from leaking task time budget; `core.RedactEvidence` scrubs secrets across SQLite evidence, `audit` logs, `evidence.json`, `patch.diff`, and `report.md`.
-- **Daemon Schedules, GitHub Intake/PR & Token Auth (`internal/sources`, `internal/delivery`, `internal/runtime`, `internal/control`):** `Apply` registers/pauses `AgentSpec.ScheduleUTC` entries in `schedules`; `StartDaemonServerWithOptions` runs background `RunScheduleTick` ticks cleanly without goroutine leaks; `Solve <num>` & `PollGitHubOnce` integrate `HTTPGitHubClient` + `HTTPGitHubPRClient` (`FindPRByMarker`, `CreatePR`, `GetPRStatus`) and map HTTP `401`/`403` to `core.AuthDenied`.
-- **Case Collisions & Rootless Podman (`internal/workspace`):** `CollectDiff` rejects case-colliding candidate files against both sibling diffs and base tree entries; `buildContainerArgs` passes `--userns=keep-id` for `podman` and bind-mounts `<scratch>/home:/sandbox-home:rw`, verified end-to-end offline via `TestPodmanRootlessSandboxOffline`.
-- **§34 Release Blockers & Packaging (`tests/e2e/release_blockers_test.go`, root packaging):** Tested crash recovery at lease acquisition, evidence commit, and PR ack reconciliation; branch movement, case collisions, expired grants/tokens, writer-lock storage contention, partial installations, log/bundle redaction, and dishonest agent rejection; added `LICENSE` (Apache-2.0), `THIRD_PARTY_NOTICES.md`, `Containerfile`, `.github/workflows/ci.yml`, `Makefile` (`build-arm64`, `release-check`), and `maintainer version` (`--version`).
+## Verified & Fixed in This Session
+1. **Zero Untested Packages:** Added `contracts/contracts_test.go`, `cmd/maintainer/main_test.go`, `internal/control/cli_commands_test.go`, `internal/runtime/service_coverage_test.go`, `tests/e2e/podman_e2e_test.go`, `tests/e2e/acceptance_complete_test.go`, plus expanded `internal/{core,state,policy,knowledge,workspace,engines}` unit tests (`CodexAdapter`, `MaterializeDisposableGit`, `ApplyPatch`, `DiscoverSkills`, `Validate`, `CancelAll`).
+2. **Real Bugs Caught & Fixed During Exhaustive Testing:**
+   - `internal/control/server.go`: `DaemonServer.Shutdown` raced under concurrent HTTP `daemon stop` + caller `defer Shutdown()`; guarded with `sync.Once` and added `Done()` channel so foreground/background `cmdDaemon` exits cleanly on `daemon stop`.
+   - `internal/control/client.go` & `cli.go`: Long `MAINTAINER_HOME` paths exceeded Linux `UNIX_PATH_MAX` (`108` bytes), breaking background daemon socket binds; added compact hashed fallback socket path with symlink (`<homeDir>/maintainer.sock`) plus `daemon.log` capture on background start.
+   - `internal/runtime/service.go`: `PollGitHubOnce` skipped `persistDiscovery` before creating grants/tasks, triggering SQLite foreign-key failures on fresh repos.
+   - `internal/engines/executable.go`, `internal/inventory/discover.go`, `internal/evidence/verifier.go`, `internal/workspace/sandbox.go`: Rootless `podman` now executes `ExecutableAdapter.Probe` inside the sandbox when containerized, discovers in-image binaries cleanly, and passes non-system host directories via `ExtraROPathsForCommand`.
+3. **Full Rootless Podman E2E (`TestPodmanFullMaintenanceCycleV3AndContainerizedCLI`):** Verified compiled static `maintainer --version --json` inside rootless Podman plus full `Init -> Apply -> Solve -> B / B+T / B+P+T -> V3 Ready` workflow in rootless `--network=none` Podman containers.
 
-## Honest Qualification Boundaries
-1. **Verified Locally vs. Target Hardware/Models:** Rootless `podman 4.9.3` (`amd64`), `bwrap 0.9.0`, `go test -race ./...`, `make test-e2e`, `make build-arm64`, and `make validate-spec` passed locally. Physical `linux/arm64` runtime tests, live external GitHub App runs, live `codex exec` / local LLM turns (`ollama serve` is active locally with `"models":[]`), and the 25-case paired human pilot (`docs/spec/05-pilot-worksheet.md`) remain outside local uncredentialed automation.
-
-## Next Recommended Actions
-1. Provision/pull local model weights into `ollama` (or configure an authorized Codex API session) and run a live model repair trial on an isolated fixture or pilot checkout.
-2. Test `bin/maintainer-linux-arm64` and built `Containerfile` image on target `linux/arm64` hardware, and execute the 25-case paired pilot in `docs/spec/05-pilot-worksheet.md`.
+## Remaining Non-Automatable / Operator Environment Steps
+1. **Physical `linux/arm64` & Docker Runtime:** `bin/maintainer-linux-arm64` cross-compiles cleanly (`CGO_ENABLED=0`), while ARM64 execution and Docker daemon execution require external target hosts.
+2. **Live Models, GitHub App & 25-Case Human Pilot:** `ollama serve` is reachable on `127.0.0.1:11434` with `"models":[]` (no weights pulled), live Codex API turns / external GitHub PRs require explicit operator credentials, and `docs/spec/05-pilot-worksheet.md` requires real consenting repositories.

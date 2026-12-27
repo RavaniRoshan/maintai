@@ -849,11 +849,7 @@ func (s *Service) Logs(ctx context.Context, taskID string) (LogsResult, error) {
 func (s *Service) selectAdapter(binding policy.EngineBinding) (engines.Adapter, error) {
 	switch binding.AdapterType {
 	case "executable":
-		var ro []string
-		if len(binding.Command) > 1 && strings.HasSuffix(binding.Command[1], ".py") {
-			ro = append(ro, filepath.Dir(binding.Command[1]))
-		}
-		return engines.NewExecutableAdapter(s.validator, ro), nil
+		return engines.NewExecutableAdapter(s.validator, workspace.ExtraROPathsForCommand(binding.Command)), nil
 	case "codex":
 		return engines.NewCodexAdapter(s.validator), nil
 	default:
@@ -1074,6 +1070,9 @@ func (s *Service) PollGitHubOnce(ctx context.Context, repoRoot, repoSlug string,
 	}
 	rep, err := s.discoverReport(ctx, repoRoot, inst)
 	if err != nil {
+		return sources.GitHubPollSummary{}, err
+	}
+	if err := s.persistDiscovery(ctx, rep); err != nil {
 		return sources.GitHubPollSummary{}, err
 	}
 	eff, err := policy.ResolveEffectivePolicy(rep.CandidateManifest, "", inst)

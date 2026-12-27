@@ -258,6 +258,7 @@ func runCheckSuiteForTargets(ctx context.Context, in VerifyInput, wsID, patch st
 			WorkDir:        ws.WorkDir,
 			ScratchDir:     ws.ScratchDir,
 			TimeoutSeconds: cb.Timeout,
+			ExtraROPaths:   workspace.ExtraROPathsForCommand(cb.Argv),
 			Env:            cb.Env,
 		}, argv, nil)
 

@@ -403,10 +403,11 @@ func evaluateCapabilities(stack, inferredCheck string, missingDeps []string, m c
 
 	for _, ag := range m.Spec.Agents {
 		eb, ok := inst.Engines[ag.Engine]
+		usesContainer := ok && (eb.Sandbox == "podman" || eb.Sandbox == "docker") && eb.Image != ""
 		if !ok || len(eb.Command) == 0 {
 			caps = append(caps, CapabilityStatus{Name: "engine:" + ag.Engine, Status: "blocked", Detail: "no installation binding for engine " + ag.Engine})
 			blockers = append(blockers, fmt.Sprintf("engine %q is not bound in installation config", ag.Engine))
-		} else if _, err := exec.LookPath(eb.Command[0]); err != nil {
+		} else if _, err := exec.LookPath(eb.Command[0]); err != nil && (!usesContainer || !strings.HasPrefix(eb.Command[0], "/")) {
 			caps = append(caps, CapabilityStatus{Name: "engine:" + ag.Engine, Status: "blocked", Detail: fmt.Sprintf("engine binary %q not found", eb.Command[0])})
 			blockers = append(blockers, fmt.Sprintf("engine binary %q not executable/found", eb.Command[0]))
 		} else {
@@ -418,7 +419,7 @@ func evaluateCapabilities(stack, inferredCheck string, missingDeps []string, m c
 			if !ok || len(cb.Argv) == 0 {
 				caps = append(caps, CapabilityStatus{Name: "check:" + chk, Status: "blocked", Detail: "check alias unbound in installation config"})
 				blockers = append(blockers, fmt.Sprintf("check alias %q is not bound in installation config", chk))
-			} else if _, err := exec.LookPath(cb.Argv[0]); err != nil {
+			} else if _, err := exec.LookPath(cb.Argv[0]); err != nil && (!usesContainer || !strings.HasPrefix(cb.Argv[0], "/")) {
 				caps = append(caps, CapabilityStatus{Name: "check:" + chk, Status: "blocked", Detail: fmt.Sprintf("check binary %q missing", cb.Argv[0])})
 				blockers = append(blockers, fmt.Sprintf("check binary %q not found", cb.Argv[0]))
 			} else {

@@ -30,13 +30,15 @@ type ctxKeyActor struct{}
 
 // DaemonServer exposes the §25 local API over an owner-only Unix domain socket.
 type DaemonServer struct {
-	svc        *runtime.Service
-	socketPath string
-	lockFile   *os.File
-	httpSrv    *http.Server
-	baseCtx    context.Context
-	cancelBase context.CancelFunc
-	wg         sync.WaitGroup
+	svc             *runtime.Service
+	socketPath      string
+	logicalSockPath string
+	lockFile        *os.File
+	httpSrv         *http.Server
+	baseCtx         context.Context
+	cancelBase      context.CancelFunc
+	wg              sync.WaitGroup
+	shutdownOnce    sync.Once
 }
 
 // TaskDetailResponse is returned by GET /v1/tasks/{id}.
@@ -89,28 +91,34 @@ func StartDaemonServerWithOptions(ctx context.Context, svc *runtime.Service, opt
 		return nil, err
 	}
 
-	sockPath := filepath.Join(svc.HomeDir(), "maintainer.sock")
+	logicalSock := filepath.Join(svc.HomeDir(), "maintainer.sock")
+	sockPath := resolveBindSocketPath(svc.HomeDir())
+	_ = os.Remove(logicalSock)
 	_ = os.Remove(sockPath)
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		_ = lockFile.Close()
-		return nil, fmt.Errorf("listen unix socket: %w", err)
+		return nil, fmt.Errorf("listen unix socket %s: %w", sockPath, err)
 	}
 	if err := os.Chmod(sockPath, 0o600); err != nil {
 		_ = ln.Close()
 		_ = lockFile.Close()
 		return nil, err
 	}
+	if sockPath != logicalSock {
+		_ = os.Symlink(sockPath, logicalSock)
+	}
 
 	_ = svc.Store().SetDaemonRuntime(ctx, os.Getpid(), sockPath)
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 
 	s := &DaemonServer{
-		svc:        svc,
-		socketPath: sockPath,
-		lockFile:   lockFile,
-		baseCtx:    baseCtx,
-		cancelBase: cancelBase,
+		svc:             svc,
+		socketPath:      sockPath,
+		logicalSockPath: logicalSock,
+		lockFile:        lockFile,
+		baseCtx:         baseCtx,
+		cancelBase:      cancelBase,
 	}
 
 	mux := http.NewServeMux()
@@ -162,20 +170,28 @@ func StartDaemonServerWithOptions(ctx context.Context, svc *runtime.Service, opt
 // SocketPath returns the path to the Unix domain socket.
 func (s *DaemonServer) SocketPath() string { return s.socketPath }
 
+// Done closes when the daemon server begins shutting down.
+func (s *DaemonServer) Done() <-chan struct{} { return s.baseCtx.Done() }
+
 // Shutdown gracefully drains HTTP connections, waits for active async workers, and releases the socket/lock.
 func (s *DaemonServer) Shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	s.cancelBase()
-	_ = s.httpSrv.Shutdown(ctx)
-	s.wg.Wait()
-	_ = s.svc.Store().SetDaemonRuntime(context.Background(), 0, "")
-	_ = os.Remove(s.socketPath)
-	if s.lockFile != nil {
-		_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
-		_ = s.lockFile.Close()
-	}
+	s.shutdownOnce.Do(func() {
+		s.cancelBase()
+		_ = s.httpSrv.Shutdown(ctx)
+		s.wg.Wait()
+		_ = s.svc.Store().SetDaemonRuntime(context.Background(), 0, "")
+		_ = os.Remove(s.socketPath)
+		if s.logicalSockPath != "" && s.logicalSockPath != s.socketPath {
+			_ = os.Remove(s.logicalSockPath)
+		}
+		if s.lockFile != nil {
+			_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
+			_ = s.lockFile.Close()
+		}
+	})
 	return nil
 }
 

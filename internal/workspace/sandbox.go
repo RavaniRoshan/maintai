@@ -364,3 +364,33 @@ func (l *limitedBuffer) String() string {
 }
 
 var _ io.Writer = (*limitedBuffer)(nil)
+
+// ExtraROPathsForCommand returns existing non-system host parent directories for executable/script args
+// so operator-bound tools outside /usr or /bin can be bind-mounted read-only into bwrap/podman sandboxes.
+func ExtraROPathsForCommand(argv []string) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	addDir := func(candidate string) {
+		if candidate == "" || !filepath.IsAbs(candidate) {
+			return
+		}
+		if _, err := os.Stat(candidate); err != nil {
+			return
+		}
+		dir := filepath.Clean(filepath.Dir(candidate))
+		if dir == "/" || dir == "/usr" || strings.HasPrefix(dir, "/usr/") || dir == "/bin" || dir == "/sbin" {
+			return
+		}
+		if _, ok := seen[dir]; !ok {
+			seen[dir] = struct{}{}
+			out = append(out, dir)
+		}
+	}
+	if len(argv) > 0 {
+		addDir(argv[0])
+	}
+	if len(argv) > 1 && strings.HasSuffix(argv[1], ".py") {
+		addDir(argv[1])
+	}
+	return out
+}

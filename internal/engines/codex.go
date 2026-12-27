@@ -97,6 +97,7 @@ func (c *CodexAdapter) Execute(ctx context.Context, binding policy.EngineBinding
 		ScratchDir:     ws.ScratchDir,
 		TimeoutSeconds: req.Limits.RemainingSeconds,
 		MaxOutputBytes: req.Limits.MaxOutputBytes,
+		ExtraROPaths:   workspace.ExtraROPathsForCommand(argv),
 		Env:            binding.Env,
 	}, argv, []byte(prompt))
 

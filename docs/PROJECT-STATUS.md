@@ -8,8 +8,8 @@
 | Item | Name | Status | Verification / Notes |
 | --- | --- | --- | --- |
 | B01–B10 | Vertical slice | Done (Fixture) | `orders-py` (+ held-out oracle), `dirty-py`, `broken-import`, `calc-go`, `calc-node`, `bwrap`, outbox/PR reconciliation. Live pilot remains open in `docs/spec/05-pilot-worksheet.md`. |
-| B11 | Service | Done | Owner-only Unix socket (`SO_PEERCRED`, `flock`), §25 HTTP/JSON API, idempotency replay/409 conflict, background `RunScheduleTick` ticker, `--version`, `daemon`, `pause`, `cancel`, `resume`. |
-| B12 | Intake | Done | Conditional `HTTPGitHubClient`, 401/403 token-denied mapping (`ExitAuthDenied`), `Apply` `scheduleUTC` registration, `Solve <issue>` + `PollGitHubOnce`, UTC cron catch-up (`T05`–`T08`). |
+| B11 | Service | Done | Owner-only Unix socket (`SO_PEERCRED`, Linux `UNIX_PATH_MAX` compact fallback + symlink, `flock`), `sync.Once` idempotent `Shutdown` + `<-srv.Done()` background exit, `daemon.log` capture, §25 HTTP/JSON API, idempotency replay/409, background `RunScheduleTick`, subprocess `--async` daemon CLI (`T13`). |
+| B12 | Intake | Done | Conditional `HTTPGitHubClient`, `401`/`403` `ExitAuthDenied`, `Apply` `scheduleUTC`, `Solve <issue>` + `PollGitHubOnce` (`persistDiscovery` repo upsert), UTC cron catch-up (`T05`–`T08`). |
 | B13 | Review | Done | `HTTPGitHubPRClient` (`FindPRByMarker`, `CreatePR`, `GetPRStatus`), guarded PR link on GitHub solve, `EvaluatePRLifecycle` scope-expansion/closure gates (`T12`). |
 | B14 | Coordination | Done | Sorted `path_locks`, atomic `ReserveBudget` + `ReleaseReservation` pre-flight safety, base-drift evidence invalidation, restart crash recovery. |
 | B15 | Context | Done | `executeTaskPipeline` enforces `VerifySkillTrust` before budget reservation, injects `.maintainer/knowledge/` + scoped `Untrusted: true` observations (`T20`–`T22`), and records redacted post-run observations. |

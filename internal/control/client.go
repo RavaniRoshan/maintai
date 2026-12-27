@@ -3,6 +3,8 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,11 +40,28 @@ func NewSocketClient(socketPath string) *SocketClient {
 	}
 }
 
+func resolveBindSocketPath(homeDir string) string {
+	logical := filepath.Join(homeDir, "maintainer.sock")
+	if len(logical) <= 96 {
+		return logical
+	}
+	sum := sha256.Sum256([]byte(homeDir))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("maintai-%d-%s.sock", os.Geteuid(), hex.EncodeToString(sum[:6])))
+}
+
 // IsDaemonResponsive checks whether an active daemon answers /v1/health at homeDir/maintainer.sock.
 func IsDaemonResponsive(ctx context.Context, homeDir string) (string, bool) {
 	sock := filepath.Join(homeDir, "maintainer.sock")
-	if _, err := os.Stat(sock); err != nil {
+	info, err := os.Lstat(sock)
+	if err != nil {
 		return "", false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, linkErr := os.Readlink(sock)
+		if linkErr != nil || target == "" {
+			return "", false
+		}
+		sock = target
 	}
 	c := NewSocketClient(sock)
 	c.httpClient.Timeout = 2 * time.Second

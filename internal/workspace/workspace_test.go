@@ -389,3 +389,60 @@ func main() {
 		t.Fatalf("expected /sandbox-home/junit-unit.xml readable on host, got %q err=%v", string(b), err)
 	}
 }
+
+func TestMaterializeDisposableGitAndApplyPatch(t *testing.T) {
+	ctx := context.Background()
+	root := repoRoot(t)
+	repoDir, base := setupGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "orders-py"))
+	ws, err := PrepareSandboxWorkspace(ctx, t.TempDir(), repoDir, base, "run-gitpatch")
+	if err != nil {
+		t.Fatalf("PrepareSandboxWorkspace: %v", err)
+	}
+	defer ws.Cleanup()
+
+	if err := ws.MaterializeDisposableGit(ctx); err != nil {
+		t.Fatalf("MaterializeDisposableGit: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws.WorkDir, ".git")); err != nil {
+		t.Fatalf("expected disposable .git in WorkDir: %v", err)
+	}
+
+	// Edit a file inside a second workspace to capture a real unified diff, then ApplyPatch on ws.
+	wsPatch, err := PrepareSandboxWorkspace(ctx, t.TempDir(), repoDir, base, "run-srcpatch")
+	if err != nil {
+		t.Fatalf("PrepareSandboxWorkspace 2: %v", err)
+	}
+	defer wsPatch.Cleanup()
+	_ = os.WriteFile(filepath.Join(wsPatch.WorkDir, "src", "orders", "applied.txt"), []byte("hello patch\n"), 0o644)
+	diffRes, err := CollectDiff(ctx, wsPatch, []string{"src/orders"}, policy.DefaultProtectedPaths)
+	if err != nil {
+		t.Fatalf("CollectDiff: %v", err)
+	}
+
+	if err := ws.ApplyPatch(ctx, diffRes.Patch); err != nil {
+		t.Fatalf("ApplyPatch valid: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(ws.WorkDir, "src", "orders", "applied.txt")); err != nil || string(b) != "hello patch\n" {
+		t.Fatalf("expected patched file in WorkDir, got %q err=%v", string(b), err)
+	}
+	if err := ws.ApplyPatch(ctx, "not a valid unified diff\n"); core.ExitCodeOf(err) != core.ExitBlocked {
+		t.Fatalf("expected ExitBlocked on corrupt patch, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+}
+
+func TestExtraROPathsForCommand(t *testing.T) {
+	tmp := t.TempDir()
+	worker := filepath.Join(tmp, "worker-bin")
+	script := filepath.Join(tmp, "sub", "agent.py")
+	_ = os.MkdirAll(filepath.Dir(script), 0o755)
+	_ = os.WriteFile(worker, []byte("x"), 0o755)
+	_ = os.WriteFile(script, []byte("x"), 0o644)
+
+	ro := ExtraROPathsForCommand([]string{worker, script})
+	if len(ro) != 2 || ro[0] != tmp || ro[1] != filepath.Dir(script) {
+		t.Fatalf("unexpected ExtraROPathsForCommand: %v", ro)
+	}
+	if sysRO := ExtraROPathsForCommand([]string{"/usr/bin/python3"}); len(sysRO) != 0 {
+		t.Fatalf("expected /usr/bin omitted from extra RO paths, got %v", sysRO)
+	}
+}

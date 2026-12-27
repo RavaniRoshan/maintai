@@ -342,16 +342,28 @@ func cmdDaemon(ctx context.Context, homeDir string, args []string, stdout, stder
 			return emitError(stdout, stderr, jsonOut, core.InvalidInput("invalid_flags", err.Error()))
 		}
 		if !*fg {
+			_ = os.MkdirAll(homeDir, 0o700)
 			exe, err := os.Executable()
 			if err != nil {
 				return emitError(stdout, stderr, jsonOut, err)
 			}
 			cmd := exec.Command(exe, "daemon", "start", "--foreground=true")
 			cmd.Env = append(os.Environ(), "MAINTAINER_HOME="+homeDir)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			logPath := filepath.Join(homeDir, "daemon.log")
+			if logF, logErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); logErr == nil {
+				cmd.Stdout = logF
+				cmd.Stderr = logF
+				defer logF.Close()
+			}
+			if devNull, devErr := os.OpenFile(os.DevNull, os.O_RDONLY, 0); devErr == nil {
+				cmd.Stdin = devNull
+				defer devNull.Close()
+			}
 			if err := cmd.Start(); err != nil {
 				return emitError(stdout, stderr, jsonOut, err)
 			}
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(8 * time.Second)
 			for time.Now().Before(deadline) {
 				if sock, ok := IsDaemonResponsive(ctx, homeDir); ok {
 					if jsonOut {
@@ -362,7 +374,11 @@ func cmdDaemon(ctx context.Context, homeDir string, args []string, stdout, stder
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			return emitError(stdout, stderr, jsonOut, core.Blocked("daemon_start_timeout", "daemon did not respond on socket in time"))
+			detail := ""
+			if b, rErr := os.ReadFile(logPath); rErr == nil && len(b) > 0 {
+				detail = " (" + strings.TrimSpace(string(b)) + ")"
+			}
+			return emitError(stdout, stderr, jsonOut, core.Blocked("daemon_start_timeout", "daemon did not respond on socket in time"+detail))
 		}
 
 		svc, err := runtime.NewService(ctx, homeDir, nil)
@@ -376,7 +392,10 @@ func cmdDaemon(ctx context.Context, homeDir string, args []string, stdout, stder
 		}
 		sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		<-sigCtx.Done()
+		select {
+		case <-sigCtx.Done():
+		case <-srv.Done():
+		}
 		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)

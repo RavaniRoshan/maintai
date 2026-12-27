@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -33,20 +34,45 @@ func (a *ExecutableAdapter) Probe(ctx context.Context, binding policy.EngineBind
 	if len(binding.Command) == 0 {
 		return AdapterCapabilities{}, core.MissingCapability("engine_command_missing", "engine command binding is empty")
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	args := append(append([]string(nil), binding.Command[1:]...), "--probe")
-	cmd := exec.CommandContext(probeCtx, binding.Command[0], args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return AdapterCapabilities{}, core.MissingCapability("engine_probe_failed", fmt.Sprintf("engine probe failed: %v (%s)", err, core.Redact(strings.TrimSpace(stderr.String()))))
+	var stdoutBytes []byte
+	if (binding.Sandbox == "podman" || binding.Sandbox == "docker") && binding.Image != "" {
+		tmpRoot, err := os.MkdirTemp("", "maintai-probe-*")
+		if err != nil {
+			return AdapterCapabilities{}, err
+		}
+		defer os.RemoveAll(tmpRoot)
+		probeArgv := append(append([]string(nil), binding.Command...), "--probe")
+		sbRes, runErr := workspace.RunInSandbox(probeCtx, workspace.SandboxSpec{
+			Backend:        binding.Sandbox,
+			Image:          binding.Image,
+			NetworkPolicy:  "deny",
+			WorkDir:        tmpRoot,
+			ScratchDir:     tmpRoot,
+			TimeoutSeconds: 15,
+			ExtraROPaths:   append(append([]string(nil), a.extraROPaths...), workspace.ExtraROPathsForCommand(binding.Command)...),
+			Env:            binding.Env,
+		}, probeArgv, nil)
+		if runErr != nil {
+			return AdapterCapabilities{}, core.MissingCapability("engine_probe_failed", fmt.Sprintf("container engine probe failed: %v (%s)", runErr, core.Redact(strings.TrimSpace(sbRes.Stderr))))
+		}
+		stdoutBytes = sbRes.Stdout
+	} else {
+		args := append(append([]string(nil), binding.Command[1:]...), "--probe")
+		cmd := exec.CommandContext(probeCtx, binding.Command[0], args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return AdapterCapabilities{}, core.MissingCapability("engine_probe_failed", fmt.Sprintf("engine probe failed: %v (%s)", err, core.Redact(strings.TrimSpace(stderr.String()))))
+		}
+		stdoutBytes = stdout.Bytes()
 	}
 
 	var caps AdapterCapabilities
-	if err := json.Unmarshal(stdout.Bytes(), &caps); err != nil {
+	if err := json.Unmarshal(stdoutBytes, &caps); err != nil {
 		return AdapterCapabilities{}, core.Blocked("engine_probe_malformed", fmt.Sprintf("invalid probe JSON: %v", err))
 	}
 	if caps.ProtocolVersion != 1 {

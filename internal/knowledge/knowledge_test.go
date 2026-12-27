@@ -171,4 +171,18 @@ scopePaths:
 	if _, err := svc.VerifySkillTrust(ctx, "repo-1", skillDir); core.ExitCodeOf(err) != core.ExitAuthDenied {
 		t.Fatalf("expected ExitAuthDenied after skill file change, got %d (%v)", core.ExitCodeOf(err), err)
 	}
+
+	// DiscoverSkills still enumerates the stale skill cleanly instead of crashing.
+	discovered, err := svc.DiscoverSkills(ctx, "repo-1", filepath.Join(tmp, "repo"))
+	if err != nil || len(discovered) != 1 || discovered[0].Trusted || discovered[0].TrustStatus != "stale-digest-changed" {
+		t.Fatalf("expected DiscoverSkills to report stale-digest-changed, got %+v err=%v", discovered, err)
+	}
+
+	// Symlinked .maintainer/knowledge dir and retracted/superseded docs behave safely.
+	kRoot := filepath.Join(tmp, "sym-repo", ".maintainer")
+	_ = os.MkdirAll(kRoot, 0o755)
+	_ = os.Symlink(filepath.Join(tmp, "outside"), filepath.Join(kRoot, "knowledge"))
+	if _, err := svc.DiscoverApprovedKnowledge(filepath.Join(tmp, "sym-repo")); core.ExitCodeOf(err) != core.ExitAuthDenied {
+		t.Fatalf("expected ExitAuthDenied for symlinked knowledge dir, got %d (%v)", core.ExitCodeOf(err), err)
+	}
 }

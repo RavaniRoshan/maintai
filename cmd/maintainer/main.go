@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -9,10 +10,13 @@ import (
 	"github.com/RavaniRoshan/maintai/internal/control"
 )
 
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return control.RunCLI(ctx, args, stdout, stderr)
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	code := control.RunCLI(ctx, os.Args[1:], os.Stdout, os.Stderr)
-	os.Exit(code)
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
