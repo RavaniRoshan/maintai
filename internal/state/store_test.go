@@ -266,3 +266,115 @@ func TestLeaseFencingOutboxAndRedactedAudit(t *testing.T) {
 		t.Fatal("expected artifact path traversal rejection")
 	}
 }
+
+func TestV2PathLocksEventsIdempotencyAndBackupRestore(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	clk := &fixedClock{t: time.Date(2026, 12, 27, 13, 0, 0, 0, time.UTC)}
+
+	st, err := OpenStore(ctx, filepath.Join(tmp, "state.db"), filepath.Join(tmp, "artifacts"), clk)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	ver, err := st.SchemaVersion(ctx)
+	if err != nil || ver < 2 {
+		t.Fatalf("expected schema version >= 2, got %d (err=%v)", ver, err)
+	}
+
+	_ = st.UpsertRepository(ctx, RepositoryRecord{RepoID: "repo-1", RootPath: "/tmp/r", PolicyDigest: "d1"})
+	grant := GrantRecord{
+		GrantID: "g1", RepoID: "repo-1", CanonicalKey: "gh:1", Actor: "gh:shiva",
+		SourceKind: "github", IssueSnapshot: "bug", AllowedPaths: []string{"src/orders"},
+		Permissions: []string{"implement"}, MaxSeconds: 100, MaxAttempts: 2, MaxRevisions: 2,
+		ExpiresAt: clk.Now().Add(time.Hour), Validity: core.GrantActive, PolicyRev: "1",
+	}
+	t1 := TaskRecord{
+		TaskID: "t1", CanonicalKey: "gh:1", RepoID: "repo-1", AgentName: "a1",
+		SourceKind: "github", ObjectiveSnapshot: "fix1", State: core.TaskAuthorized,
+		GrantID: "g1", BaseRev: strings.Repeat("a", 40), Version: 1,
+	}
+	_, _, err = st.CreateOrGetTaskWithGrant(ctx, t1, grant)
+	if err != nil {
+		t.Fatalf("CreateOrGetTaskWithGrant t1: %v", err)
+	}
+
+	// Path prefix locking: overlapping prefixes block second task until released.
+	if err := st.AcquirePathLocks(ctx, "repo-1", "t1", "r1", 1, []string{"src/orders"}, 30*time.Second); err != nil {
+		t.Fatalf("AcquirePathLocks t1: %v", err)
+	}
+	if err := st.AcquirePathLocks(ctx, "repo-1", "t2", "r2", 1, []string{"src"}, 30*time.Second); err == nil {
+		t.Fatal("expected overlapping prefix 'src' to block against 'src/orders'")
+	}
+	if err := st.AcquirePathLocks(ctx, "repo-1", "t2", "r2", 1, []string{"docs"}, 30*time.Second); err != nil {
+		t.Fatalf("non-overlapping path 'docs' should succeed: %v", err)
+	}
+	if err := st.ReleasePathLocks(ctx, "t1"); err != nil {
+		t.Fatalf("ReleasePathLocks t1: %v", err)
+	}
+	if err := st.AcquirePathLocks(ctx, "repo-1", "t2", "r2", 1, []string{"src"}, 30*time.Second); err != nil {
+		t.Fatalf("expected 'src' lock to succeed after release: %v", err)
+	}
+
+	// Grant revocation works immediately.
+	if err := st.UpdateGrantValidity(ctx, "g1", core.GrantRevoked); err != nil {
+		t.Fatalf("UpdateGrantValidity: %v", err)
+	}
+	gotGrant, err := st.GetGrant(ctx, "g1")
+	if err != nil || gotGrant.Validity != core.GrantRevoked {
+		t.Fatalf("expected GrantRevoked, got %+v err=%v", gotGrant, err)
+	}
+
+	// Task events append & paginate with redaction.
+	if _, err := st.AppendTaskEvent(ctx, "t1", "repo-1", "r1", "evidence.graded", `{"msg":"token ghp_1234567890abcdef1234567890abcdef1234"}`); err != nil {
+		t.Fatalf("AppendTaskEvent: %v", err)
+	}
+	evs, nextCur, err := st.ListTaskEvents(ctx, "repo-1", 0, 10)
+	if err != nil || len(evs) != 1 || nextCur != evs[0].Seq {
+		t.Fatalf("ListTaskEvents: evs=%+v cur=%d err=%v", evs, nextCur, err)
+	}
+	if strings.Contains(evs[0].PayloadJSON, "ghp_") {
+		t.Fatalf("expected secret redacted in task event: %s", evs[0].PayloadJSON)
+	}
+
+	// Idempotency keys replay identical payload and conflict on differing payload.
+	if err := st.SaveIdempotency(ctx, IdempotencyRecord{
+		KeyID: "k1", Actor: "local:shiva", Route: "POST /v1/tasks",
+		PayloadDigest: "sha256:aaa", StatusCode: 202, ResponseJSON: `{"taskId":"t1"}`,
+	}); err != nil {
+		t.Fatalf("SaveIdempotency: %v", err)
+	}
+	rec, found, err := st.CheckIdempotency(ctx, "k1", "local:shiva", "POST /v1/tasks", "sha256:aaa")
+	if err != nil || !found || rec.StatusCode != 202 {
+		t.Fatalf("CheckIdempotency match: found=%v rec=%+v err=%v", found, rec, err)
+	}
+	if _, _, err := st.CheckIdempotency(ctx, "k1", "local:shiva", "POST /v1/tasks", "sha256:bbb"); core.ExitCodeOf(err) != core.ExitBlocked {
+		t.Fatalf("expected conflict error on mismatched payload digest, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+
+	// Consistent backup & paused restore (T23).
+	if _, err := st.Artifacts().PutBytes(ctx, "t1", "patch", "p.diff", []byte("diff content")); err != nil {
+		t.Fatalf("PutBytes: %v", err)
+	}
+	backupDir := filepath.Join(tmp, "backup")
+	if err := st.Backup(ctx, backupDir); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+
+	restoredHome := filepath.Join(tmp, "restored-home")
+	stRestored, err := RestoreBackup(ctx, backupDir, filepath.Join(restoredHome, "state.db"), filepath.Join(restoredHome, "artifacts"), clk)
+	if err != nil {
+		t.Fatalf("RestoreBackup: %v", err)
+	}
+	defer stRestored.Close()
+
+	ds, err := stRestored.GetDaemonState(ctx)
+	if err != nil || !ds.PausedAll {
+		t.Fatalf("expected restored instance to start pausedAll=true, got %+v err=%v", ds, err)
+	}
+	reloadedTask, err := stRestored.GetTask(ctx, "t1")
+	if err != nil || reloadedTask.TaskID != "t1" {
+		t.Fatalf("expected restored task t1, got %+v err=%v", reloadedTask, err)
+	}
+}

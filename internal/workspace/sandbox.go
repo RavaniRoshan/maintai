@@ -197,29 +197,49 @@ func buildBwrapArgs(spec SandboxSpec, netPolicy string, argv []string) ([]string
 		"--tmpfs", "/home",
 	)
 
-	// Bind user-local toolchains read-only (only bin and lib, never personal home data) if present.
+	// Bind user-local toolchains read-only (only specific toolchain dirs, never personal home data) if present.
 	var pythonUserBase string
+	seenRO := make(map[string]struct{})
+	bindROOnce := func(p string) {
+		if p == "" {
+			return
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return
+		}
+		if _, ok := seenRO[abs]; ok {
+			return
+		}
+		if _, err := os.Stat(abs); err == nil {
+			seenRO[abs] = struct{}{}
+			args = append(args, "--ro-bind", abs, abs)
+		}
+	}
 	if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
 		localBase := filepath.Join(hostHome, ".local")
 		for _, sub := range []string{"bin", "lib"} {
 			p := filepath.Join(localBase, sub)
 			if _, err := os.Stat(p); err == nil {
-				args = append(args, "--ro-bind", p, p)
+				bindROOnce(p)
 				pythonUserBase = localBase
 			}
 		}
+		// Bind explicitly configured toolchain bin/lib dirs on PATH (e.g. .nvm, .volta, .cargo)
+		for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
+			if !strings.HasPrefix(entry, hostHome+string(filepath.Separator)) {
+				continue
+			}
+			rel, _ := filepath.Rel(hostHome, entry)
+			if strings.HasPrefix(rel, ".nvm/") || strings.HasPrefix(rel, ".volta/") || strings.HasPrefix(rel, ".asdf/") || strings.HasPrefix(rel, "go/") {
+				bindROOnce(filepath.Dir(entry))
+			}
+		}
 	}
-	if _, err := os.Stat("/home/linuxbrew"); err == nil {
-		args = append(args, "--ro-bind", "/home/linuxbrew", "/home/linuxbrew")
-	}
+	bindROOnce("/home/linuxbrew")
 
 	for _, ro := range spec.ExtraROPaths {
-		if ro == "" {
-			continue
-		}
-		if abs, err := filepath.Abs(ro); err == nil {
-			args = append(args, "--ro-bind", abs, abs)
-		}
+		bindROOnce(ro)
 	}
 
 	args = append(args,

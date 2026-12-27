@@ -2,7 +2,7 @@
 
 Aligned with `docs/spec/03-roadmap-and-backlog.md`:
 
-- **M0 · Feasibility (B01–B02):** Controlled pilot fixtures, held-out oracle, environment & engine profile probes.
-- **M1 · Vertical Proof (B03–B10):** Working local `init` -> `validate` -> `plan` -> `apply` -> `solve --file` -> `status` -> `logs` vertical slice with counterfactual V3 verification, isolation, and local delivery bundle.
-- **M2 · Developer Alpha (B11–B16):** Daemon mode over local Unix socket, GitHub intake & PR revision lifecycle, lease fencing & path coordination, scoped memory & approved `.maintainer/knowledge/` + skills, generic multi-engine portability.
-- **M3 · Open-Source MVP (B17–B18):** Complete disconnected offline kit verification, backup/restore drills, pilot evaluation (`05-pilot-worksheet.md`), full acceptance matrix (`T01–T24`), packaging and release.
+- **M0 · Feasibility (B01–B02):** Complete for controlled local fixtures (`orders-py`, `dirty-py`, `broken-import`, `calc-go`, `calc-node`) and host profile probes (`docs/B02-PROFILE-PROBES.md`). Live external repository pilot pending in `docs/spec/05-pilot-worksheet.md`.
+- **M1 · Vertical Proof (B03–B10):** Complete and verified (`init` → `validate` → `plan` → `apply` → `solve` → `status` → `logs` + held-out B01 oracle).
+- **M2 · Developer Alpha (B11–B16):** Complete and verified (`daemon` Unix socket API + idempotency, GitHub polling/triage/PR lifecycle, UTC cron catch-up, path/budget coordination, `internal/knowledge` + skill trust, Go/Node verifiers, cross-engine checkpoint resume).
+- **M3 · Open-Source MVP Software & Local Matrix (B17–B18):** Complete for software runtime, offline kit export/verify, backup/restore drills, `docs/OPERATING-GUIDE.md`, and `T01–T24` automated acceptance suite (`tests/e2e/acceptance_t01_t24_test.go`). Hardware/live-pilot sign-off (`linux/arm64`, OCI container image qualification, live Codex/LLM endpoint throughput, 25-case pilot worksheet, final Apache-2.0 legal review) remains for target deployment environment.

@@ -81,7 +81,7 @@ func VerifyCandidate(ctx context.Context, in VerifyInput) (core.VerificationEvid
 	var btRun checkSuiteResult
 	if strings.TrimSpace(split.TestPatch) != "" {
 		witnessRef = sanitizeRef("witness-" + strings.Join(split.TestFiles, "-"))
-		btRun, err = runCheckSuiteForTargets(ctx, in, "vbt-"+in.RunID, split.TestPatch, split.TestFiles)
+		btRun, err = runCheckSuiteForTargets(ctx, in, "vbt-"+in.RunID, split.TestPatch, split.TestFiles, extractGoWitnessRegex(split.TestPatch))
 		if err != nil {
 			return core.VerificationEvidence{}, err
 		}
@@ -166,14 +166,35 @@ type checkSuiteResult struct {
 	HasIntegration    bool
 	IntegrationPassed bool
 	RawExitNonZero    bool
+	SetupError        bool
 	CombinedOutput    string
 }
 
 func runCheckSuite(ctx context.Context, in VerifyInput, wsID, patch string) (checkSuiteResult, error) {
-	return runCheckSuiteForTargets(ctx, in, wsID, patch, nil)
+	return runCheckSuiteForTargets(ctx, in, wsID, patch, nil, "")
 }
 
-func runCheckSuiteForTargets(ctx context.Context, in VerifyInput, wsID, patch string, targetFiles []string) (checkSuiteResult, error) {
+func detectCheckKind(cb policy.CheckBinding) string {
+	if cb.Kind != "" {
+		return cb.Kind
+	}
+	if len(cb.Argv) == 0 {
+		return "generic"
+	}
+	base := filepath.Base(cb.Argv[0])
+	switch base {
+	case "pytest":
+		return "pytest"
+	case "go":
+		return "gotest"
+	case "node", "npm":
+		return "nodetest"
+	default:
+		return "generic"
+	}
+}
+
+func runCheckSuiteForTargets(ctx context.Context, in VerifyInput, wsID, patch string, targetFiles []string, goRunRegex string) (checkSuiteResult, error) {
 	ws, err := workspace.PrepareSandboxWorkspace(ctx, in.StateDir, in.RepoRoot, in.BaseRev, wsID)
 	if err != nil {
 		return checkSuiteResult{}, err
@@ -204,13 +225,29 @@ func runCheckSuiteForTargets(ctx context.Context, in VerifyInput, wsID, patch st
 			res.HasIntegration = true
 		}
 		argv := append([]string(nil), cb.Argv...)
+		kind := detectCheckKind(cb)
 		junitPath := ""
-		if cb.Kind == "pytest" || (len(argv) > 0 && filepath.Base(argv[0]) == "pytest") {
-			junitHost := filepath.Join(ws.ScratchDir, "home", "junit-"+alias+".xml")
-			junitPath = junitHost
+
+		switch kind {
+		case "pytest":
+			junitPath = filepath.Join(ws.ScratchDir, "home", "junit-"+alias+".xml")
 			argv = append(argv, "--junitxml=/sandbox-home/junit-"+alias+".xml")
 			if len(targetFiles) > 0 {
 				argv = append(argv, targetFiles...)
+			}
+		case "gotest":
+			if !hasArg(argv, "-json") {
+				argv = append(argv, "-json")
+			}
+			if goRunRegex != "" && !hasArg(argv, "-run") {
+				argv = append(argv, "-run", goRunRegex)
+			}
+		case "nodetest":
+			if len(argv) > 0 && filepath.Base(argv[0]) == "node" && !hasArg(argv, "--test-reporter=tap") {
+				argv = append(argv, "--test-reporter=tap")
+				if len(targetFiles) > 0 {
+					argv = append(argv, targetFiles...)
+				}
 			}
 		}
 
@@ -227,13 +264,33 @@ func runCheckSuiteForTargets(ctx context.Context, in VerifyInput, wsID, patch st
 		outLogs.Write(sbRes.Stdout)
 		outLogs.WriteString(sbRes.Stderr)
 
-		if junitPath != "" {
-			if xmlBytes, readErr := os.ReadFile(junitPath); readErr == nil {
-				if parsed, parseErr := ParseJUnitXML(xmlBytes); parseErr == nil {
-					for k, tc := range parsed {
-						res.Inventory[alias+":"+k] = tc
+		switch kind {
+		case "pytest":
+			if junitPath != "" {
+				if xmlBytes, readErr := os.ReadFile(junitPath); readErr == nil {
+					if parsed, parseErr := ParseJUnitXML(xmlBytes); parseErr == nil {
+						for k, tc := range parsed {
+							res.Inventory[alias+":"+k] = tc
+						}
 					}
 				}
+			}
+		case "gotest":
+			parsed, setupErr, _ := ParseGoTestJSON(sbRes.Stdout)
+			if setupErr {
+				res.SetupError = true
+			}
+			for k, tc := range parsed {
+				res.Inventory[alias+":"+k] = tc
+			}
+		case "nodetest":
+			combined := append(append([]byte(nil), sbRes.Stdout...), []byte("\n"+sbRes.Stderr)...)
+			parsed, setupErr, _ := ParseNodeTAP(combined)
+			if setupErr {
+				res.SetupError = true
+			}
+			for k, tc := range parsed {
+				res.Inventory[alias+":"+k] = tc
 			}
 		}
 
@@ -260,8 +317,17 @@ func runCheckSuiteForTargets(ctx context.Context, in VerifyInput, wsID, patch st
 	return res, nil
 }
 
+func hasArg(argv []string, target string) bool {
+	for _, a := range argv {
+		if a == target {
+			return true
+		}
+	}
+	return false
+}
+
 func classifyBaseWitness(baseInv map[string]TestOutcome, bt checkSuiteResult) core.BaseWitness {
-	if isSetupErrorText(bt.CombinedOutput) {
+	if bt.SetupError || isSetupErrorText(bt.CombinedOutput) {
 		return core.BaseInconclusive
 	}
 	var newCases []TestOutcome

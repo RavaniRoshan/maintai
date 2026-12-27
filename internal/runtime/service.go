@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RavaniRoshan/maintai/internal/core"
@@ -16,6 +17,7 @@ import (
 	"github.com/RavaniRoshan/maintai/internal/engines"
 	"github.com/RavaniRoshan/maintai/internal/evidence"
 	"github.com/RavaniRoshan/maintai/internal/inventory"
+	"github.com/RavaniRoshan/maintai/internal/knowledge"
 	"github.com/RavaniRoshan/maintai/internal/policy"
 	"github.com/RavaniRoshan/maintai/internal/sources"
 	"github.com/RavaniRoshan/maintai/internal/state"
@@ -28,7 +30,11 @@ type Service struct {
 	homeDir   string
 	store     *state.Store
 	validator *policy.Validator
+	knowledge *knowledge.Service
 	clock     core.Clock
+
+	mu            sync.Mutex
+	activeCancels map[string]context.CancelFunc
 }
 
 // SolveInput defines parameters for `maintainer solve`.
@@ -123,10 +129,12 @@ func NewService(ctx context.Context, homeDir string, clk core.Clock) (*Service, 
 		return nil, err
 	}
 	return &Service{
-		homeDir:   homeDir,
-		store:     st,
-		validator: v,
-		clock:     clk,
+		homeDir:       homeDir,
+		store:         st,
+		validator:     v,
+		knowledge:     knowledge.NewService(st, clk),
+		clock:         clk,
+		activeCancels: make(map[string]context.CancelFunc),
 	}, nil
 }
 
@@ -396,6 +404,14 @@ func (s *Service) Apply(ctx context.Context, repoRoot, planID string) (ApplyResu
 
 // Solve executes one bounded maintenance workflow end-to-end: intake -> lease -> sandbox -> adapter -> diff -> verify -> bundle (§7, R04).
 func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error) {
+	if ds, err := s.store.GetDaemonState(ctx); err == nil && ds.PausedAll {
+		msg := "global admission is paused"
+		if ds.PauseReason != "" {
+			msg += ": " + ds.PauseReason
+		}
+		return SolveResult{}, core.Blocked("service_paused", msg)
+	}
+
 	inst, hasInst, err := s.loadInstallation()
 	if err != nil {
 		return SolveResult{}, err
@@ -453,14 +469,89 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		}
 	}
 
+	var chk TaskCheckpoint
+	_ = json.Unmarshal([]byte(task.CheckpointJSON), &chk)
+	chk.EngineHistory = append(chk.EngineHistory, eff.Agent.Engine)
+
+	res, err := s.executeTaskPipeline(ctx, pipelineInput{
+		RepoReport:   rep,
+		Task:         task,
+		Effective:    eff,
+		Installation: inst,
+		Mode:         core.ModeImplement,
+		StepName:     "implement",
+		ActionLabel:  "solve",
+		Actor:        actor,
+		Objective:    task.ObjectiveSnapshot,
+		Checkpoint:   chk,
+		OutputDir:    in.OutputDir,
+	})
+	if err != nil {
+		return SolveResult{}, err
+	}
+	res.Reused = !created
+	return res, nil
+}
+
+type pipelineInput struct {
+	RepoReport   inventory.DiscoveryReport
+	Task         state.TaskRecord
+	Effective    policy.EffectivePolicy
+	Installation policy.InstallationConfig
+	Mode         core.AdapterMode
+	StepName     string
+	ActionLabel  string
+	Actor        string
+	Objective    string
+	Checkpoint   TaskCheckpoint
+	OutputDir    string
+}
+
+func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (SolveResult, error) {
+	task := in.Task
+	rep := in.RepoReport
+	eff := in.Effective
+	inst := in.Installation
+	chk := in.Checkpoint
+
+	grant, err := s.store.GetGrant(ctx, task.GrantID)
+	if err != nil {
+		return SolveResult{}, err
+	}
+	if grant.Validity != core.GrantActive || !grant.ExpiresAt.After(s.clock.Now().UTC()) {
+		return SolveResult{}, core.AuthDenied("grant_inactive", fmt.Sprintf("grant %s is %s", grant.GrantID, grant.Validity))
+	}
+
 	runID := "r_" + uuid.NewString()[:8]
-	lease, err := s.store.AcquireLease(ctx, task.TaskID, runID, "implement", eff.Engine.AdapterType, "", time.Duration(eff.Limits.TaskSeconds)*time.Second)
+	leaseTTL := time.Duration(eff.Limits.TaskSeconds) * time.Second
+	lease, err := s.store.AcquireLease(ctx, task.TaskID, runID, in.StepName, eff.Engine.AdapterType, "", leaseTTL)
 	if err != nil {
 		return SolveResult{}, err
 	}
 
+	if err := s.store.AcquirePathLocks(ctx, task.RepoID, task.TaskID, runID, lease.FencingToken, eff.WritePaths, leaseTTL); err != nil {
+		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"waiting","reason":"path_lock_conflict"}`)
+		return SolveResult{}, err
+	}
+	defer func() {
+		_ = s.store.ReleasePathLocks(context.Background(), task.TaskID)
+	}()
+
+	if err := s.store.ReserveBudget(ctx, "res_"+runID, task.TaskID, runID, eff.Limits.TaskSeconds, eff.Limits.TaskSeconds, inst.MaxCostMicrosUSD); err != nil {
+		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"budget_exhausted"}`)
+		return SolveResult{}, err
+	}
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	s.registerRunCancel(runID, cancelRun)
+	defer func() {
+		s.unregisterRunCancel(runID)
+		cancelRun()
+	}()
+	_, _ = s.store.AppendTaskEvent(ctx, task.TaskID, rep.RepoID, runID, "execution.started", fmt.Sprintf(`{"engine":%q}`, eff.Engine.AdapterType))
+
 	wsRoot := filepath.Join(s.homeDir, "workspaces")
-	ws, err := workspace.PrepareSandboxWorkspace(ctx, wsRoot, rep.RepoRoot, task.BaseRev, runID)
+	ws, err := workspace.PrepareSandboxWorkspace(runCtx, wsRoot, rep.RepoRoot, task.BaseRev, runID)
 	if err != nil {
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"workspace_prepare_failed"}`)
 		return SolveResult{}, err
@@ -472,9 +563,12 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"adapter_select_failed"}`)
 		return SolveResult{}, err
 	}
-
-	if _, err := adapter.Probe(ctx, eff.Engine); err != nil {
+	if _, err := adapter.Probe(runCtx, eff.Engine); err != nil {
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"adapter_probe_failed"}`)
+		return SolveResult{}, err
+	}
+	if err := CheckModelEndpoint(runCtx, eff.Engine); err != nil {
+		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskPaused, `{"step":"paused","reason":"model_endpoint_unavailable"}`)
 		return SolveResult{}, err
 	}
 
@@ -483,9 +577,9 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		TaskID:      task.TaskID,
 		RunID:       runID,
 		Base:        task.BaseRev,
-		Mode:        core.ModeImplement,
+		Mode:        in.Mode,
 		WritePaths:  eff.WritePaths,
-		Objective:   task.ObjectiveSnapshot,
+		Objective:   truncateStr(in.Objective, 4096),
 		ContextRefs: []string{sanitizeContextRef(task.CanonicalKey)},
 		Limits: core.AdapterLimits{
 			RemainingSeconds:  eff.Limits.TaskSeconds,
@@ -495,11 +589,8 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 	}
 
 	started := s.clock.Now()
-	adapterRes, execErr := adapter.Execute(ctx, eff.Engine, ws, req)
-	elapsedSec := int(s.clock.Now().Sub(started).Seconds())
-	if elapsedSec < 1 {
-		elapsedSec = 1
-	}
+	adapterRes, execErr := adapter.Execute(runCtx, eff.Engine, ws, req)
+	elapsedSec := max(1, int(s.clock.Now().Sub(started).Seconds()))
 
 	var inTok, outTok int
 	var cost *int64
@@ -508,23 +599,12 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		outTok = adapterRes.Usage.OutputTokens
 		cost = adapterRes.Usage.CostMicrosUSD
 	}
-	_ = s.store.RecordLedger(ctx, state.LedgerRecord{
-		LedgerID:        "led_" + uuid.NewString()[:10],
-		TaskID:          task.TaskID,
-		RunID:           runID,
-		Kind:            "adapter",
-		ReservedSeconds: eff.Limits.TaskSeconds,
-		UsedSeconds:     elapsedSec,
-		InputTokens:     inTok,
-		OutputTokens:    outTok,
-		CostMicrosUSD:   cost,
-		Settled:         true,
-	})
+	_ = s.store.SettleReservation(ctx, task.TaskID, runID, elapsedSec, inTok, outTok, cost)
 
 	if execErr != nil {
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, execErr.Error(), core.TaskBlocked, `{"step":"blocked","reason":"adapter_exec_failed"}`)
 		_ = s.store.AppendAudit(ctx, state.AuditRecord{
-			AuditID: "aud_" + uuid.NewString()[:10], Actor: actor, Action: "solve", Target: task.TaskID, Result: "blocked", Message: execErr.Error(),
+			AuditID: "aud_" + uuid.NewString()[:10], Actor: in.Actor, Action: in.ActionLabel, Target: task.TaskID, Result: "blocked", Message: execErr.Error(),
 		})
 		return SolveResult{}, execErr
 	}
@@ -533,7 +613,7 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 	if err != nil {
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"diff_policy_rejected"}`)
 		_ = s.store.AppendAudit(ctx, state.AuditRecord{
-			AuditID: "aud_" + uuid.NewString()[:10], Actor: actor, Action: "solve", Target: task.TaskID, Result: "denied", Message: err.Error(),
+			AuditID: "aud_" + uuid.NewString()[:10], Actor: in.Actor, Action: in.ActionLabel, Target: task.TaskID, Result: "denied", Message: err.Error(),
 		})
 		return SolveResult{}, err
 	}
@@ -558,28 +638,37 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		return SolveResult{}, err
 	}
 
+	evID := "ev_" + uuid.NewString()[:10]
 	evBytes, _ := json.Marshal(ev)
 	_ = s.store.SaveEvidence(ctx, state.EvidenceRecord{
-		EvidenceID:     "ev_" + uuid.NewString()[:10],
-		TaskID:         task.TaskID,
-		RunID:          runID,
-		BaseRev:        ev.Base,
-		CandidateTree:  ev.CandidateTree,
-		EnvironmentRef: ev.EnvironmentRef,
-		WitnessRef:     ev.WitnessRef,
-		Grade:          ev.Grade,
-		Disposition:    ev.Disposition,
-		Valid:          ev.Disposition != core.DispositionBlocked,
-		EvidenceJSON:   string(evBytes),
+		EvidenceID: evID, TaskID: task.TaskID, RunID: runID, BaseRev: ev.Base, CandidateTree: ev.CandidateTree,
+		EnvironmentRef: ev.EnvironmentRef, WitnessRef: ev.WitnessRef, Grade: ev.Grade, Disposition: ev.Disposition,
+		Valid: ev.Disposition != core.DispositionBlocked, EvidenceJSON: string(evBytes),
 	})
+	_, _ = s.store.AppendTaskEvent(ctx, task.TaskID, rep.RepoID, runID, "evidence.graded", fmt.Sprintf(`{"grade":%q,"disposition":%q}`, ev.Grade, ev.Disposition))
 
+	if latestGrant, gErr := s.store.GetGrant(ctx, task.GrantID); gErr != nil || latestGrant.Validity != core.GrantActive {
+		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeCancelled, "grant revoked prior to publication", core.TaskPaused, `{"step":"paused","reason":"grant_revoked"}`)
+		return SolveResult{}, core.AuthDenied("grant_revoked", "task grant was revoked prior to delivery")
+	}
+	if ds, dErr := s.store.GetDaemonState(ctx); dErr == nil && ds.PausedAll {
+		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeCancelled, "paused prior to publication", core.TaskPaused, `{"step":"paused","reason":"global_pause"}`)
+		return SolveResult{}, core.Blocked("service_paused", "global pause blocks delivery")
+	}
+
+	chk.BaseRev = ev.Base
+	chk.EvidenceID = evID
+	chk.Grade = ev.Grade
+	chk.Disposition = ev.Disposition
 	if ev.Disposition == core.DispositionBlocked {
-		chk, _ := json.Marshal(map[string]any{"step": "blocked", "grade": ev.Grade, "gaps": ev.Gaps})
-		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, "verification blocked", core.TaskBlocked, string(chk))
+		chk.Step = "blocked"
+		chk.Reason = strings.Join(ev.Gaps, "; ")
+		chkBytes, _ := json.Marshal(chk)
+		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, "verification blocked", core.TaskBlocked, string(chkBytes))
 		_ = s.store.AppendAudit(ctx, state.AuditRecord{
-			AuditID: "aud_" + uuid.NewString()[:10], Actor: actor, Action: "solve", Target: task.TaskID, AfterRef: ev.CandidateTree, Result: "blocked", Message: strings.Join(ev.Gaps, "; "),
+			AuditID: "aud_" + uuid.NewString()[:10], Actor: in.Actor, Action: in.ActionLabel, Target: task.TaskID, AfterRef: ev.CandidateTree, Result: "blocked", Message: chk.Reason,
 		})
-		return SolveResult{}, core.Blocked("verification_blocked", strings.Join(ev.Gaps, "; "))
+		return SolveResult{}, core.Blocked("verification_blocked", chk.Reason)
 	}
 
 	outDir := in.OutputDir
@@ -587,13 +676,8 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		outDir = filepath.Join(s.homeDir, "bundles", task.TaskID)
 	}
 	bundle, err := delivery.ExportLocalBundle(ctx, s.store, delivery.LocalExportInput{
-		OutputDir:    outDir,
-		Task:         task,
-		Evidence:     ev,
-		Patch:        diffRes.Patch,
-		ChangedFiles: diffRes.ChangedFiles,
-		Summary:      adapterRes.Summary,
-		CheckCommand: describeCheckCommands(eff.Checks),
+		OutputDir: outDir, Task: task, Evidence: ev, Patch: diffRes.Patch, ChangedFiles: diffRes.ChangedFiles,
+		Summary: adapterRes.Summary, CheckCommand: describeCheckCommands(eff.Checks),
 	})
 	if err != nil {
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"delivery_failed"}`)
@@ -603,12 +687,16 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 	_, _ = s.store.Artifacts().PutBytes(ctx, task.TaskID, "patch", "patch.diff", []byte(diffRes.Patch))
 	_, _ = s.store.Artifacts().PutBytes(ctx, task.TaskID, "evidence", "evidence.json", evBytes)
 
-	chk, _ := json.Marshal(map[string]any{"step": "exported", "grade": ev.Grade, "disposition": ev.Disposition, "bundleDir": bundle.OutputDir})
-	if err := s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, adapterRes.Summary, core.TaskTerminal, string(chk)); err != nil {
+	chk.Step = "exported"
+	chk.BundleDir = bundle.OutputDir
+	chkBytes, _ := json.Marshal(chk)
+	if err := s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, adapterRes.Summary, core.TaskTerminal, string(chkBytes)); err != nil {
 		return SolveResult{}, err
 	}
 	_ = s.store.AppendAudit(ctx, state.AuditRecord{
-		AuditID: "aud_" + uuid.NewString()[:10], Actor: actor, Action: "solve", Target: task.TaskID, BeforeRef: task.BaseRev, AfterRef: ev.CandidateTree, Result: string(ev.Disposition), Message: fmt.Sprintf("grade=%s bundle=%s", ev.Grade, bundle.OutputDir),
+		AuditID: "aud_" + uuid.NewString()[:10], Actor: in.Actor, Action: in.ActionLabel, Target: task.TaskID,
+		BeforeRef: task.BaseRev, AfterRef: ev.CandidateTree, Result: string(ev.Disposition),
+		Message: fmt.Sprintf("grade=%s engine=%s bundle=%s", ev.Grade, eff.Agent.Engine, bundle.OutputDir),
 	})
 
 	finalTask, _ := s.store.GetTask(ctx, task.TaskID)
@@ -617,7 +705,6 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		RunID:    runID,
 		Evidence: ev,
 		Bundle:   bundle,
-		Reused:   !created,
 	}, nil
 }
 
@@ -644,6 +731,53 @@ func (s *Service) Status(ctx context.Context, repoRoot string) (StatusResult, er
 		}
 	}
 	return res, nil
+}
+
+// PrepareLocalSolve validates policy/endpoint and creates or reuses the canonical local task without running execution yet.
+func (s *Service) PrepareLocalSolve(ctx context.Context, in SolveInput) (state.TaskRecord, bool, error) {
+	if ds, err := s.store.GetDaemonState(ctx); err == nil && ds.PausedAll {
+		return state.TaskRecord{}, false, core.Blocked("service_paused", "global admission is paused")
+	}
+	inst, hasInst, err := s.loadInstallation()
+	if err != nil {
+		return state.TaskRecord{}, false, err
+	}
+	if !hasInst {
+		return state.TaskRecord{}, false, core.MissingCapability("installation_config_missing", fmt.Sprintf("missing %s/installation.yaml", s.homeDir))
+	}
+	rep, err := s.Init(ctx, in.RepoRoot, "", false)
+	if err != nil {
+		return state.TaskRecord{}, false, err
+	}
+	eff, err := policy.ResolveEffectivePolicy(rep.CandidateManifest, in.AgentName, inst)
+	if err != nil {
+		return state.TaskRecord{}, false, err
+	}
+	actor := in.Actor
+	if actor == "" {
+		actor = s.currentActor()
+	}
+	if len(eff.TrustedActors) > 0 && !containsStr(eff.TrustedActors, actor) {
+		return state.TaskRecord{}, false, core.AuthDenied("untrusted_actor", fmt.Sprintf("actor %q is not in trustedActors", actor))
+	}
+	localText := in.LocalText
+	if in.FilePath == "" && localText == "" && in.BareTarget != "" {
+		if digitsOnlyRe.MatchString(in.BareTarget) {
+			if rep.CandidateManifest.Spec.Source == "local" {
+				return state.TaskRecord{}, false, core.InvalidInput("numeric_requires_local_flag", "bare numeric argument requires --local when source=local, or pass --file PATH")
+			}
+			return state.TaskRecord{}, false, core.MissingCapability("github_unconfigured", "GitHub issue retrieval is not configured; use --file PATH or --local TEXT")
+		}
+		localText = in.BareTarget
+	}
+	task, created, err := sources.IngestLocalTask(ctx, s.store, s.clock, sources.LocalTaskInput{
+		RepoID: rep.RepoID, BaseRev: rep.BaseRev, Actor: actor, Policy: eff, FilePath: in.FilePath, LocalText: localText,
+	})
+	if err != nil {
+		return state.TaskRecord{}, false, err
+	}
+	_, _ = s.store.AppendTaskEvent(ctx, task.TaskID, rep.RepoID, "", "task.authorized", `{"state":"authorized"}`)
+	return task, created, nil
 }
 
 // Logs returns the task snapshot and redacted audit trail.

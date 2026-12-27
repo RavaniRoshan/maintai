@@ -104,7 +104,7 @@ func validateYAMLNode(node *yaml.Node, depth int) error {
 
 func isAllowedYAMLTag(tag string) bool {
 	switch tag {
-	case "", "!!map", "!!seq", "!!str", "!!int", "!!float", "!!bool", "!!null":
+	case "", "!!map", "!!seq", "!!str", "!!int", "!!float", "!!bool", "!!null", "!!timestamp":
 		return true
 	default:
 		return false

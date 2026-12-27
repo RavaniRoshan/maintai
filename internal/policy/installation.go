@@ -16,9 +16,19 @@ type InstallationConfig struct {
 	AllowedWritePaths []string                 `json:"allowedWritePaths" yaml:"allowedWritePaths"`
 	ProtectedPaths    []string                 `json:"protectedPaths" yaml:"protectedPaths"`
 	MaxLimits         core.AgentLimits         `json:"maxLimits" yaml:"maxLimits"`
+	MaxCostMicrosUSD  int64                    `json:"maxCostMicrosUSD,omitempty" yaml:"maxCostMicrosUSD,omitempty"`
 	TrustedActors     []string                 `json:"trustedActors" yaml:"trustedActors"`
 	AllowAutoConfirm  bool                     `json:"allowAutoConfirm" yaml:"allowAutoConfirm"`
+	AutoFixRules      []AutoFixRule            `json:"autoFixRules,omitempty" yaml:"autoFixRules,omitempty"`
 	TestPathPrefixes  []string                 `json:"testPathPrefixes,omitempty" yaml:"testPathPrefixes,omitempty"`
+}
+
+// AutoFixRule defines machine-checkable deterministic eligibility for auto-confirmed agents (§16, R07).
+type AutoFixRule struct {
+	Name                string   `json:"name" yaml:"name"`
+	AllowedPaths        []string `json:"allowedPaths" yaml:"allowedPaths"`
+	RequiredLabels      []string `json:"requiredLabels,omitempty" yaml:"requiredLabels,omitempty"`
+	RequireReproduction bool     `json:"requireReproduction" yaml:"requireReproduction"`
 }
 
 // EngineBinding resolves a logical engine name to an approved executable/sandbox profile.
@@ -29,6 +39,7 @@ type EngineBinding struct {
 	Image              string            `json:"image,omitempty" yaml:"image,omitempty"`
 	NetworkPolicy      string            `json:"networkPolicy" yaml:"networkPolicy"` // "deny", "allow-broker"
 	ModelDestination   string            `json:"modelDestination" yaml:"modelDestination"`
+	EndpointURL        string            `json:"endpointURL,omitempty" yaml:"endpointURL,omitempty"`
 	AllowedEgressHosts []string          `json:"allowedEgressHosts,omitempty" yaml:"allowedEgressHosts,omitempty"`
 	Env                map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
 }

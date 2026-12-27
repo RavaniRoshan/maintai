@@ -1,22 +1,17 @@
 # Tasks
 
-Active work queue tracked against `docs/spec/03-roadmap-and-backlog.md`:
+Tracked against `docs/spec/03-roadmap-and-backlog.md` and `docs/spec/04-acceptance-and-release.md`:
 
 - [x] Initialize git repository, Go module (`go.mod`), `Makefile`, `.gitignore`, `AGENTS.md`, ADRs, and project memory layout.
-- [x] **B01 (Fixture):** Controlled pilot fixture (`tests/testdata/fixtures/orders-py`), held-out oracle (`tests/testdata/oracles/orders-py/`), `dirty-py`, `broken-import`, and deterministic adapter (`tests/testdata/adapters/fixture-agent.py`).
-- [x] **B02:** Execute and document host capability/profile probes (`docs/B02-PROFILE-PROBES.md`).
-- [x] **B03:** Extract `contracts/*.schema.json` and build `internal/core` + `internal/policy` with TDD.
-- [x] **B04:** Build `internal/state` (SQLite schema migrations, store, artifact store) with TDD.
-- [x] **B05:** Build `internal/inventory` (read-only discovery, capability profiling, plan generation) with TDD.
-- [x] **B06:** Build `internal/workspace` (isolated git mirror, `bwrap`/`podman`/`docker` sandbox, diff bounds) with TDD.
-- [x] **B07–B08:** Build `internal/sources` + `internal/engines` (local intake, Adapter v1 protocol, Codex adapter) with TDD.
-- [x] **B09–B10:** Build `internal/evidence` + `internal/delivery` (counterfactual `B`/`B+T`/`B+P+T` verifier + outbox-first local bundle export & guarded PR boundary) with TDD.
-- [x] **CLI & E2E:** Wire `internal/runtime`, `internal/control`, `cmd/maintainer`, and black-box `tests/e2e/workflow_test.go` (including held-out B01 oracle check).
+- [x] **B01–B10:** Fixtures, host probes, contracts, SQLite state, read-only discovery, `bwrap` workspace isolation, local intake, Adapter v1 + Codex wrapper, counterfactual `pytest` verifier, outbox-first local bundle & guarded PR boundary.
+- [x] **B15 · Context:** `internal/state` v2 migrations, scoped observations (`T20`), `.maintainer/knowledge/` portable exports (`T21`, `T23`), `.maintainer/skills/` SHA-256 trust (`T22`).
+- [x] **B14 · Coordination:** Path-prefix locks, atomic budget reservations & unknown-cost ceiling halt, base-drift evidence invalidation, restart recovery (`T16`, `T17`, `T18`).
+- [x] **B16 · Portability:** Go (`go test -json`) + Node (`node --test` TAP) verification profiles and cross-engine `ResumeTask` checkpoint replay (`T19`).
+- [x] **B12–B13 · Intake & Review:** GitHub polling with watermarks, untrusted triage, trusted label grants/revocations, `auto-confirmed` rules, UTC cron catch-up, and PR revision/scope-expansion/closure lifecycle (`T05`–`T08`, `T12`).
+- [x] **B11 · Service:** Owner-only Unix domain socket daemon (`SO_PEERCRED`, `flock`), §25 HTTP/JSON API + idempotency keys, async `202` runs, `daemon`, `pause`, `cancel`, `resume`, `memory`, `backup`, `bundle` CLI (`T13`).
+- [x] **B17 · Offline Kit:** `bundle export|verify` (`SHA256SUMS`) and `CheckModelEndpoint` loopback enforcement & endpoint-loss pause without external fallback (`T14`).
+- [x] **B18 · Acceptance & Docs:** Consistent `VACUUM INTO` backup & paused restore (`T23`), `T01–T24` automated acceptance suite (`tests/e2e/acceptance_t01_t24_test.go`), `docs/OPERATING-GUIDE.md`, ADRs `0003` & `0004`.
 
-## Next Work Queue (B11+)
-- [ ] **B11 · Service:** Implement daemon mode (`maintainer daemon start|stop`), owner-only Unix socket server, `pause --all`, `cancel --all`, `resume`, and local API idempotency keys (§25).
-- [ ] **B12 · Intake:** Implement GitHub issue/label polling, actor verification, and bounded UTC cron scheduling (`internal/sources` + `internal/runtime`).
-- [ ] **B13 · Review:** Implement live GitHub App / PR revision lifecycle (`in-review`, scope-expansion pause, closure cleanup).
-- [ ] **B14 · Coordination:** Multi-maintainer path-prefix locking, cumulative duration/budget ceilings, and crash/restart lease recovery tests.
-- [ ] **B15 · Context:** Build `internal/knowledge` (scoped observations, `.maintainer/knowledge/` provenance, `.maintainer/skills/` trust digest invalidation).
-- [ ] **B16–B18:** Live Codex CLI & local inference qualification, Node/Go verifier profiles, disconnected offline kit, and backup/restore drills.
+## Remaining External / Hardware Qualification (Outside Local Automated Fixtures)
+- [ ] Run paired 25-case real-world pilot (`docs/spec/05-pilot-worksheet.md`) against consenting external repositories and authorized live models.
+- [ ] Qualify `linux/arm64` build, preloaded `podman`/`docker` OCI images, and live `codex exec` / local LLM server (`ollama`/`lmstudio`) on target deployment hardware.

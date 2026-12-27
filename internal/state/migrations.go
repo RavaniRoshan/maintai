@@ -205,6 +205,90 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 );
 `,
 	},
+	{
+		version: 2,
+		name:    "coordination_knowledge_daemon",
+		sql: `
+CREATE TABLE IF NOT EXISTS memories (
+	memory_id TEXT PRIMARY KEY,
+	repo_id TEXT NOT NULL,
+	component TEXT NOT NULL,
+	principal TEXT NOT NULL,
+	data_class TEXT NOT NULL,
+	model_dest TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	title TEXT NOT NULL,
+	body TEXT NOT NULL,
+	source_ref TEXT NOT NULL,
+	provenance_json TEXT NOT NULL DEFAULT '{}',
+	superseded_by TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memories_scope
+	ON memories(repo_id, component, principal, data_class, model_dest);
+
+CREATE TABLE IF NOT EXISTS skill_grants (
+	skill_id TEXT PRIMARY KEY,
+	repo_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	version TEXT NOT NULL,
+	content_digest TEXT NOT NULL,
+	allowed_tools_json TEXT NOT NULL,
+	scope_paths_json TEXT NOT NULL,
+	actor TEXT NOT NULL,
+	status TEXT NOT NULL,
+	granted_at TEXT NOT NULL,
+	revoked_at TEXT NOT NULL DEFAULT '',
+	UNIQUE(repo_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS schedules (
+	schedule_key TEXT PRIMARY KEY,
+	repo_id TEXT NOT NULL,
+	agent_name TEXT NOT NULL,
+	cron_expr TEXT NOT NULL,
+	last_run_at TEXT NOT NULL DEFAULT '',
+	next_run_at TEXT NOT NULL DEFAULT '',
+	paused INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS path_locks (
+	repo_id TEXT NOT NULL,
+	path_prefix TEXT NOT NULL,
+	task_id TEXT NOT NULL,
+	run_id TEXT NOT NULL,
+	fencing_token INTEGER NOT NULL,
+	expires_at TEXT NOT NULL,
+	PRIMARY KEY (repo_id, path_prefix)
+);
+
+CREATE TABLE IF NOT EXISTS task_events (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id TEXT NOT NULL,
+	repo_id TEXT NOT NULL,
+	run_id TEXT NOT NULL DEFAULT '',
+	event_type TEXT NOT NULL,
+	payload_json TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daemon_state (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	paused_all INTEGER NOT NULL DEFAULT 0,
+	pause_reason TEXT NOT NULL DEFAULT '',
+	active_pid INTEGER NOT NULL DEFAULT 0,
+	socket_path TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO daemon_state (id, paused_all, pause_reason, active_pid, socket_path, started_at, updated_at)
+VALUES (1, 0, '', 0, '', '', '');
+`,
+	},
 }
 
 func applyMigrations(ctx context.Context, db *sql.DB, now string) error {

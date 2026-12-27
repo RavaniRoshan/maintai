@@ -135,6 +135,26 @@ def main() -> int:
         emit(task_id, run_id, 2, "result", {"outcome": "proposed", "summary": "Checked sentinel visibility."})
         return 0
 
+    if mode == "regress-other":
+        pag = cwd / "src" / "orders" / "pagination.py"
+        text = pag.read_text(encoding="utf-8")
+        pag.write_text(text.replace("total = len(orders)", "total = 0  # introduced regression"), encoding="utf-8")
+        emit(task_id, run_id, 2, "result", {"outcome": "proposed", "summary": "Introduced regression on existing suite."})
+        return 0
+
+    if mode == "net-probe":
+        import urllib.request
+        target = os.environ.get("MAINTAINER_EGRESS_URL", "http://127.0.0.1:9")
+        egress_ok = False
+        try:
+            with urllib.request.urlopen(target, timeout=1.0):
+                egress_ok = True
+        except Exception:
+            egress_ok = False
+        (cwd / "src" / "orders" / "egress_check.txt").write_text(f"egress={egress_ok}", encoding="utf-8")
+        emit(task_id, run_id, 2, "result", {"outcome": "proposed", "summary": f"Egress reachable={egress_ok}"})
+        return 0
+
     emit(task_id, run_id, 2, "error", {"code": "unknown_fixture_mode", "message": f"Unsupported mode {mode}"})
     return 1
 
