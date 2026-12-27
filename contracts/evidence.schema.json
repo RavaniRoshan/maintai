@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Maintainer v1 | evidence record",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "candidateTree": {
+      "type": "string",
+      "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "environmentRef": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+    },
+    "witnessRef": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+    },
+    "baseWitness": {
+      "type": "string",
+      "enum": [
+        "expected-failure",
+        "pass",
+        "inconclusive",
+        "missing"
+      ]
+    },
+    "candidateWitness": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive",
+        "missing"
+      ]
+    },
+    "existingFailures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+      }
+    },
+    "newFailures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+      }
+    },
+    "suiteIntact": {
+      "type": "boolean"
+    },
+    "requiredChecksPassed": {
+      "type": "boolean"
+    },
+    "integrationPassed": {
+      "type": "boolean"
+    },
+    "grade": {
+      "type": "string",
+      "enum": [
+        "V0",
+        "V1",
+        "V2",
+        "V3",
+        "V4"
+      ]
+    },
+    "disposition": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "draft",
+        "blocked"
+      ]
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    }
+  },
+  "required": [
+    "version",
+    "taskId",
+    "runId",
+    "base",
+    "candidateTree",
+    "environmentRef",
+    "witnessRef",
+    "baseWitness",
+    "candidateWitness",
+    "existingFailures",
+    "newFailures",
+    "suiteIntact",
+    "requiredChecksPassed",
+    "integrationPassed",
+    "grade",
+    "disposition",
+    "gaps"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "grade": {
+            "type": "string",
+            "enum": [
+              "V3",
+              "V4"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "baseWitness": {
+            "const": "expected-failure"
+          },
+          "candidateWitness": {
+            "const": "pass"
+          },
+          "suiteIntact": {
+            "const": true
+          },
+          "requiredChecksPassed": {
+            "const": true
+          },
+          "newFailures": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "grade": {
+            "const": "V4"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "integrationPassed": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "grade": {
+            "type": "string",
+            "enum": [
+              "V3",
+              "V4"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "draft"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "grade": {
+            "type": "string",
+            "enum": [
+              "V1",
+              "V2",
+              "V3",
+              "V4"
+            ]
+          },
+          "gaps": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "suiteIntact": {
+                "const": false
+              }
+            }
+          },
+          {
+            "properties": {
+              "newFailures": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "candidateWitness": {
+                "const": "fail"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "disposition": {
+            "const": "blocked"
+          }
+        }
+      }
+    }
+  ]
+}

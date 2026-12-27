@@ -1,0 +1,26 @@
+# Binaries & build artifacts
+/bin/
+/dist/
+coverage.out
+*.test
+*.prof
+
+# Local runtime state & databases (never commit operational state or secrets)
+.maintainer/state/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# OS & editor files
+.DS_Store
+*~
+*.swp
+.vscode/
+.idea/
+
+# Python / Node fixture artifacts generated during tests
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/

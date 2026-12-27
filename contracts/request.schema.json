@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Maintainer v1 | adapter request",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "investigate",
+        "implement",
+        "revise"
+      ]
+    },
+    "writePaths": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
+        "maxLength": 255
+      },
+      "uniqueItems": true,
+      "maxItems": 64
+    },
+    "objective": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "contextRefs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9._-]{1,96}$"
+      },
+      "uniqueItems": true,
+      "maxItems": 32
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "remainingSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "remainingAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxOutputBytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "remainingSeconds",
+        "remainingAttempts",
+        "maxOutputBytes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "taskId",
+    "runId",
+    "base",
+    "mode",
+    "writePaths",
+    "objective",
+    "contextRefs",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "investigate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "writePaths": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "writePaths": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ]
+}

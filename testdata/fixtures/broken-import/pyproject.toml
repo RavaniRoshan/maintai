@@ -1,0 +1,7 @@
+[project]
+name = "broken-import"
+version = "0.1.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

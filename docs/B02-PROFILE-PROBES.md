@@ -1,0 +1,22 @@
+# B02 · Environment & Profile Probes
+
+**Date:** 2026-12-27  
+**Host Architecture:** `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (`linux/amd64`)
+
+## Verified Components & Versions
+
+| Component | Detected Binary / Version | Probe Result | Notes / Blockers |
+| --- | --- | --- | --- |
+| Go toolchain | `go version go1.27.2 linux/amd64` (`/home/linuxbrew/.linuxbrew/bin/go`) | **Pass** | Pure-Go compilation (`modernc.org/sqlite`) works cleanly. |
+| Static analysis | `staticcheck 2026.2.2 (0.8.2)` (`/home/shiva/go/bin/staticcheck`) | **Pass** | Available for CI/dev checks. |
+| Git | `git version 2.43.0` (`/usr/bin/git`) | **Pass** | Supports `git worktree`, `-c core.hooksPath=/dev/null`, `-c credential.helper=`. |
+| Python + pytest | `Python 3.12.3`, `pytest 9.0.3` (`/home/shiva/.local/bin/pytest`) | **Pass** | Supports `--junitxml` structured inventory reporting for B09. |
+| Bubblewrap (`bwrap`) | `bubblewrap 0.9.0` (`/usr/bin/bwrap`) | **Pass** | Verified `--ro-bind / / --dev /dev --proc /proc --unshare-net true` succeeds unprivileged. |
+| Podman | `podman version 4.9.3` (`/usr/bin/podman`, rootless `overlay`) | **Partial** | Rootless runtime available; zero local OCI images preloaded (`podman images` empty). |
+| Docker | `/home/shiva/.local/bin/docker` | **Blocked** | Wrapper points to absent `/tmp/opencode/docker-root/usr/bin/docker`; no Docker daemon running. |
+| Codex CLI | `codex-cli 0.180.0` (`/home/shiva/.local/bin/codex`) | **Binary & CLI Verified; Live Turn Unrun** | `codex exec --help` confirms `--json`, `--ephemeral`, `--sandbox {read-only,workspace-write,danger-full-access}`, `-C`, `--oss`, `--local-provider`, `--ignore-user-config`, `--ignore-rules`, stdin `-` prompt. Live API turn withheld to avoid unapproved external paid inference. |
+| Local Inference (`ollama` / `lmstudio`) | Not probed / unconfigured | **Unverified** | Local LLM runtime qualification deferred until target model/server endpoint is provisioned. |
+
+## Qualification Implications
+1. Primary verifiable local sandbox on this workstation today is `bwrap` (`--unshare-net`), while `podman` and `docker` drivers remain supported in `internal/workspace` whenever an OCI image and daemon are configured.
+2. Codex CLI (`0.180.0`) adapter translation is validated against documented flags (`codex exec --json --ephemeral --sandbox ... -`) and a structured event stream harness, while full end-to-end offline execution uses the protocol v1 `ExecutableAdapter` against `testdata/adapters/fixture-agent.py` until a local model server or authorized Codex API session is explicitly enabled.

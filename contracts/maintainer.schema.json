@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Maintainer v1 | declaration",
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "const": "maintainer/v1"
+    },
+    "kind": {
+      "const": "Maintainer"
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "daemon",
+            "oneshot"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "github",
+            "local"
+          ]
+        },
+        "agents": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 64
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "readyMinimum": {
+              "type": "string",
+              "enum": [
+                "V3",
+                "V4"
+              ]
+            },
+            "allowDraft": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "readyMinimum",
+            "allowDraft"
+          ],
+          "additionalProperties": false
+        },
+        "memory": {
+          "type": "object",
+          "properties": {
+            "observations": {
+              "type": "string",
+              "enum": [
+                "scoped",
+                "private"
+              ]
+            },
+            "skills": {
+              "type": "string",
+              "enum": [
+                "approved",
+                "disabled"
+              ]
+            }
+          },
+          "required": [
+            "observations",
+            "skills"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mode",
+        "source",
+        "agents",
+        "verification",
+        "memory"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "local"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "agents": {
+                "items": {
+                  "properties": {
+                    "triggers": {
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "manual",
+                          "schedule"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "oneshot"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "agents": {
+                "items": {
+                  "properties": {
+                    "triggers": {
+                      "const": [
+                        "manual"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "spec"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "agent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "engine": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "writePaths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
+            "maxLength": 255
+          },
+          "maxItems": 64
+        },
+        "triggers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "issue",
+              "label",
+              "schedule"
+            ]
+          },
+          "maxItems": 4
+        },
+        "scheduleUTC": {
+          "type": "string",
+          "pattern": "^[0-9*/,-]+( [0-9*/,-]+){4}$"
+        },
+        "authorization": {
+          "type": "string",
+          "enum": [
+            "trusted",
+            "auto-confirmed"
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
+          "maxItems": 64
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "taskSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxAttempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxRevisions": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxParallel": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "taskSeconds",
+            "maxAttempts",
+            "maxRevisions",
+            "maxParallel"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "name",
+        "engine",
+        "instructions",
+        "writePaths",
+        "triggers",
+        "authorization",
+        "checks",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "triggers": {
+            "contains": {
+              "const": "schedule"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "scheduleUTC"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "scheduleUTC"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,268 @@
+package state
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/RavaniRoshan/maintai/internal/core"
+)
+
+type fixedClock struct {
+	t time.Time
+}
+
+func (f *fixedClock) Now() time.Time { return f.t }
+
+func TestStoreBootstrapMigrationsAndReopenCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "state.db")
+	artDir := filepath.Join(tmp, "artifacts")
+	clk := &fixedClock{t: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)}
+
+	st, err := OpenStore(ctx, dbPath, artDir, clk)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+
+	fkOn, err := st.ForeignKeysEnabled(ctx)
+	if err != nil || !fkOn {
+		t.Fatalf("expected foreign_keys=ON, got %v (err=%v)", fkOn, err)
+	}
+
+	ver, err := st.SchemaVersion(ctx)
+	if err != nil || ver < 1 {
+		t.Fatalf("expected schema version >= 1, got %d (err=%v)", ver, err)
+	}
+
+	repo := RepositoryRecord{
+		RepoID:       "repo-orders-1",
+		RootPath:     "/tmp/orders",
+		PolicyDigest: "sha256:abc",
+	}
+	if err := st.UpsertRepository(ctx, repo); err != nil {
+		t.Fatalf("UpsertRepository: %v", err)
+	}
+
+	plan := PlanRecord{
+		PlanID:       "plan-1",
+		RepoID:       repo.RepoID,
+		BaseRev:      strings.Repeat("1", 40),
+		ConfigDigest: "sha256:cfg1",
+		Generation:   1,
+		PlanJSON:     `{"agents":["orders"]}`,
+	}
+	if err := st.SavePlan(ctx, plan); err != nil {
+		t.Fatalf("SavePlan: %v", err)
+	}
+
+	appliedGen, err := st.ApplyPlan(ctx, plan.PlanID, 0, []AgentRecord{{
+		RepoID:     repo.RepoID,
+		Name:       "orders",
+		ConfigJSON: `{"engine":"local-worker"}`,
+	}})
+	if err != nil {
+		t.Fatalf("ApplyPlan: %v", err)
+	}
+	if appliedGen != 1 {
+		t.Fatalf("expected generation 1, got %d", appliedGen)
+	}
+
+	// Re-applying identical plan is idempotent and preserves generation 1.
+	appliedGen2, err := st.ApplyPlan(ctx, plan.PlanID, 1, []AgentRecord{{
+		RepoID:     repo.RepoID,
+		Name:       "orders",
+		ConfigJSON: `{"engine":"local-worker"}`,
+	}})
+	if err != nil || appliedGen2 != 1 {
+		t.Fatalf("idempotent ApplyPlan got gen=%d err=%v", appliedGen2, err)
+	}
+
+	// Stale expected generation for a *different* plan must fail.
+	plan2 := PlanRecord{
+		PlanID:       "plan-2",
+		RepoID:       repo.RepoID,
+		BaseRev:      strings.Repeat("2", 40),
+		ConfigDigest: "sha256:cfg2",
+		Generation:   2,
+		PlanJSON:     `{"agents":["orders"]}`,
+	}
+	if err := st.SavePlan(ctx, plan2); err != nil {
+		t.Fatalf("SavePlan2: %v", err)
+	}
+	if _, err := st.ApplyPlan(ctx, plan2.PlanID, 0, nil); err == nil {
+		t.Fatal("expected stale expectedGeneration 0 to fail when active generation is 1")
+	}
+
+	grant := GrantRecord{
+		GrantID:       "grant-1",
+		RepoID:        repo.RepoID,
+		CanonicalKey:  "local:issue-142",
+		Actor:         "local:shiva",
+		SourceKind:    "file",
+		IssueSnapshot: "Pagination drops 100th record",
+		AllowedPaths:  []string{"src/orders", "tests/orders"},
+		Permissions:   []string{"implement", "verify", "export"},
+		MaxSeconds:    1800,
+		MaxAttempts:   3,
+		MaxRevisions:  5,
+		ExpiresAt:     clk.Now().Add(24 * time.Hour),
+		Validity:      core.GrantActive,
+		PolicyRev:     "1",
+	}
+	task := TaskRecord{
+		TaskID:            "t_142",
+		CanonicalKey:      "local:issue-142",
+		RepoID:            repo.RepoID,
+		AgentName:         "orders",
+		SourceKind:        "file",
+		ObjectiveSnapshot: "Fix pagination",
+		State:             core.TaskAuthorized,
+		GrantID:           grant.GrantID,
+		BaseRev:           strings.Repeat("1", 40),
+		Version:           1,
+		CheckpointJSON:    `{"step":"investigated","notes":"repro pending"}`,
+	}
+
+	gotTask, created, err := st.CreateOrGetTaskWithGrant(ctx, task, grant)
+	if err != nil || !created || gotTask.TaskID != "t_142" {
+		t.Fatalf("CreateOrGetTaskWithGrant first: task=%+v created=%v err=%v", gotTask, created, err)
+	}
+
+	// Duplicate canonical nonterminal task returns existing task without creating a second one.
+	dupTask := task
+	dupTask.TaskID = "t_142_dup"
+	gotDup, createdDup, err := st.CreateOrGetTaskWithGrant(ctx, dupTask, grant)
+	if err != nil || createdDup || gotDup.TaskID != "t_142" {
+		t.Fatalf("expected canonical dedup to return t_142, got task=%+v created=%v err=%v", gotDup, createdDup, err)
+	}
+
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Reopen DB and verify checkpoint survives across restarts.
+	st2, err := OpenStore(ctx, dbPath, artDir, clk)
+	if err != nil {
+		t.Fatalf("reopen OpenStore: %v", err)
+	}
+	defer st2.Close()
+
+	reopened, err := st2.GetTask(ctx, "t_142")
+	if err != nil {
+		t.Fatalf("GetTask after reopen: %v", err)
+	}
+	if reopened.CheckpointJSON != `{"step":"investigated","notes":"repro pending"}` {
+		t.Fatalf("unexpected checkpoint after reopen: %s", reopened.CheckpointJSON)
+	}
+}
+
+func TestLeaseFencingOutboxAndRedactedAudit(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	clk := &fixedClock{t: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)}
+
+	st, err := OpenStore(ctx, filepath.Join(tmp, "state.db"), filepath.Join(tmp, "artifacts"), clk)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.UpsertRepository(ctx, RepositoryRecord{RepoID: "repo-1", RootPath: "/tmp/r", PolicyDigest: "d"})
+	grant := GrantRecord{
+		GrantID: "g1", RepoID: "repo-1", CanonicalKey: "local:1", Actor: "local:u",
+		SourceKind: "text", IssueSnapshot: "bug", AllowedPaths: []string{"src"},
+		Permissions: []string{"implement"}, MaxSeconds: 60, MaxAttempts: 2, MaxRevisions: 1,
+		ExpiresAt: clk.Now().Add(time.Hour), Validity: core.GrantActive, PolicyRev: "1",
+	}
+	task := TaskRecord{
+		TaskID: "t1", CanonicalKey: "local:1", RepoID: "repo-1", AgentName: "a1",
+		SourceKind: "text", ObjectiveSnapshot: "fix", State: core.TaskAuthorized,
+		GrantID: "g1", BaseRev: strings.Repeat("a", 40), Version: 1,
+	}
+	if _, _, err := st.CreateOrGetTaskWithGrant(ctx, task, grant); err != nil {
+		t.Fatalf("CreateOrGetTaskWithGrant: %v", err)
+	}
+
+	lease1, err := st.AcquireLease(ctx, "t1", "run-1", "implement", "local-worker", "/tmp/wt1", 30*time.Second)
+	if err != nil || lease1.FencingToken != 1 {
+		t.Fatalf("AcquireLease 1: %+v err=%v", lease1, err)
+	}
+
+	// Competing lease while lease1 is active must fail.
+	if _, err := st.AcquireLease(ctx, "t1", "run-2", "implement", "local-worker", "/tmp/wt2", 30*time.Second); err == nil {
+		t.Fatal("expected competing lease acquisition to fail")
+	}
+
+	// Advance clock past lease expiry -> lease2 acquires token 2.
+	clk.t = clk.t.Add(31 * time.Second)
+	lease2, err := st.AcquireLease(ctx, "t1", "run-2", "implement", "local-worker", "/tmp/wt2", 30*time.Second)
+	if err != nil || lease2.FencingToken != 2 {
+		t.Fatalf("AcquireLease 2 after expiry: %+v err=%v", lease2, err)
+	}
+
+	// Stale token 1 must not be allowed to finish execution or mutate task state.
+	if err := st.FinishExecution(ctx, "run-1", 1, core.OutcomeSuccess, "stale write", core.TaskVerifying, `{}`); err == nil {
+		t.Fatal("expected stale fencing token 1 to be rejected")
+	}
+	if err := st.FinishExecution(ctx, "run-2", 2, core.OutcomeSuccess, "valid write", core.TaskVerifying, `{"step":"verified"}`); err != nil {
+		t.Fatalf("FinishExecution with current token 2 failed: %v", err)
+	}
+
+	// Outbox idempotency by side_effect_key.
+	rec1, inserted1, err := st.CreateOrGetOutbox(ctx, OutboxRecord{
+		OutboxID:      "ob-1",
+		SideEffectKey: "t1:export:tree123:local",
+		TaskID:        "t1",
+		Operation:     "export",
+		CandidateTree: "tree123",
+		Target:        "local",
+		Status:        "pending",
+	})
+	if err != nil || !inserted1 || rec1.OutboxID != "ob-1" {
+		t.Fatalf("first outbox: %+v inserted=%v err=%v", rec1, inserted1, err)
+	}
+	rec2, inserted2, err := st.CreateOrGetOutbox(ctx, OutboxRecord{
+		OutboxID:      "ob-2",
+		SideEffectKey: "t1:export:tree123:local",
+		TaskID:        "t1",
+		Operation:     "export",
+		CandidateTree: "tree123",
+		Target:        "local",
+		Status:        "pending",
+	})
+	if err != nil || inserted2 || rec2.OutboxID != "ob-1" {
+		t.Fatalf("duplicate outbox should return ob-1, got %+v inserted=%v err=%v", rec2, inserted2, err)
+	}
+
+	// Audit entry automatically redacts credentials.
+	if err := st.AppendAudit(ctx, AuditRecord{
+		AuditID: "aud-1",
+		Actor:   "local:shiva",
+		Action:  "solve",
+		Target:  "t1",
+		Result:  "ok",
+		Message: "token ghp_1234567890abcdef1234567890abcdef1234 must never persist",
+	}); err != nil {
+		t.Fatalf("AppendAudit: %v", err)
+	}
+	audits, err := st.ListAudit(ctx, "t1", 10)
+	if err != nil || len(audits) != 1 {
+		t.Fatalf("ListAudit: %+v err=%v", audits, err)
+	}
+	if strings.Contains(audits[0].Message, "ghp_") || !strings.Contains(audits[0].Message, "[REDACTED]") {
+		t.Fatalf("expected secret redacted in audit log, got %q", audits[0].Message)
+	}
+
+	// Artifact store saves content with sha256 and rejects traversal.
+	art, err := st.Artifacts().PutBytes(ctx, "t1", "patch", "patch.diff", []byte("--- a/x\n+++ b/x\n"))
+	if err != nil || art.SHA256 == "" {
+		t.Fatalf("Artifacts.PutBytes: %+v err=%v", art, err)
+	}
+	if _, err := st.Artifacts().PutBytes(ctx, "t1", "patch", "../escape.diff", []byte("bad")); err == nil {
+		t.Fatal("expected artifact path traversal rejection")
+	}
+}
