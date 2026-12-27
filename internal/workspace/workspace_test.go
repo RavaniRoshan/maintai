@@ -1,12 +1,19 @@
 package workspace
 
 import (
+	"archive/tar"
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/RavaniRoshan/maintai/internal/core"
 	"github.com/RavaniRoshan/maintai/internal/policy"
@@ -210,5 +217,175 @@ func TestCollectDiffEnforcesWritePathsAndRejectsSymlinkEscapes(t *testing.T) {
 	_ = os.Symlink("/etc/passwd", filepath.Join(ws.WorkDir, "src", "orders", "badlink"))
 	if _, err := CollectDiff(ctx, ws, []string{"src/orders"}, policy.DefaultProtectedPaths); err == nil {
 		t.Fatal("expected symlink to be rejected")
+	}
+}
+
+func TestCollectDiffRejectsCaseCollidingPaths(t *testing.T) {
+	ctx := context.Background()
+	root := repoRoot(t)
+	repoDir, base := setupGitRepo(t, filepath.Join(root, "tests", "testdata", "fixtures", "orders-py"))
+	stateDir := t.TempDir()
+
+	// 1. Two new files in candidate workspace whose paths collide case-insensitively.
+	ws1, err := PrepareSandboxWorkspace(ctx, stateDir, repoDir, base, "run-case-1")
+	if err != nil {
+		t.Fatalf("PrepareSandboxWorkspace 1: %v", err)
+	}
+	defer ws1.Cleanup()
+	_ = os.WriteFile(filepath.Join(ws1.WorkDir, "src", "orders", "Tax.py"), []byte("x=1\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(ws1.WorkDir, "src", "orders", "tax.py"), []byte("x=2\n"), 0o644)
+	if _, err := CollectDiff(ctx, ws1, []string{"src/orders"}, policy.DefaultProtectedPaths); core.ExitCodeOf(err) != core.ExitInvalidInput {
+		t.Fatalf("expected ExitInvalidInput for case-colliding candidate files, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+
+	// 2. Single new file colliding case-insensitively with existing base file `src/orders/pagination.py`.
+	ws2, err := PrepareSandboxWorkspace(ctx, stateDir, repoDir, base, "run-case-2")
+	if err != nil {
+		t.Fatalf("PrepareSandboxWorkspace 2: %v", err)
+	}
+	defer ws2.Cleanup()
+	_ = os.WriteFile(filepath.Join(ws2.WorkDir, "src", "orders", "Pagination.py"), []byte("shadow\n"), 0o644)
+	if _, err := CollectDiff(ctx, ws2, []string{"src/orders"}, policy.DefaultProtectedPaths); core.ExitCodeOf(err) != core.ExitInvalidInput {
+		t.Fatalf("expected ExitInvalidInput for base-tree case collision, got %d (%v)", core.ExitCodeOf(err), err)
+	}
+}
+
+func TestBuildContainerArgsPodmanAndDocker(t *testing.T) {
+	scratch := t.TempDir()
+	work := t.TempDir()
+	spec := SandboxSpec{
+		Image:         "localhost/maintai:test",
+		NetworkPolicy: "deny",
+		WorkDir:       work,
+		ScratchDir:    scratch,
+	}
+
+	pArgs, _ := buildContainerArgs("podman", spec, "deny", []string{"/bin/probe"})
+	if !slices.Contains(pArgs, "--userns=keep-id") {
+		t.Fatalf("expected podman args to contain --userns=keep-id, got %v", pArgs)
+	}
+	expectedHomeBind := filepath.Join(scratch, "home") + ":/sandbox-home:rw"
+	if !slices.Contains(pArgs, expectedHomeBind) {
+		t.Fatalf("expected %q bind mount for host verifier artifact retrieval, got %v", expectedHomeBind, pArgs)
+	}
+
+	dArgs, _ := buildContainerArgs("docker", spec, "deny", []string{"/bin/probe"})
+	if slices.Contains(dArgs, "--userns=keep-id") {
+		t.Fatalf("docker args must not contain podman-only --userns=keep-id: %v", dArgs)
+	}
+	if !slices.Contains(dArgs, expectedHomeBind) {
+		t.Fatalf("expected docker args to bind mount %q, got %v", expectedHomeBind, dArgs)
+	}
+}
+
+func TestPodmanRootlessSandboxOffline(t *testing.T) {
+	if _, err := exec.LookPath("podman"); err != nil {
+		t.Skip("podman unavailable")
+	}
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// Build a minimal static probe executable (no network image pulls needed!).
+	probeSrc := filepath.Join(tmp, "probe.go")
+	probeBin := filepath.Join(tmp, "probe")
+	code := `package main
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+)
+func main() {
+	if err := os.WriteFile("/work/podman_out.txt", []byte("written"), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "write work: %v\n", err)
+		os.Exit(2)
+	}
+	if err := os.WriteFile("/sandbox-home/junit-unit.xml", []byte("<testsuite/>"), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "write sandbox-home: %v\n", err)
+		os.Exit(3)
+	}
+	if _, err := os.ReadFile(os.Getenv("SENTINEL_PATH")); err == nil {
+		fmt.Fprintf(os.Stderr, "read sentinel unexpectedly\n")
+		os.Exit(4)
+	}
+	c := &http.Client{Timeout: 500 * time.Millisecond}
+	if _, err := c.Get(os.Getenv("EGRESS_URL")); err == nil {
+		fmt.Fprintf(os.Stderr, "egress succeeded unexpectedly\n")
+		os.Exit(5)
+	}
+	fmt.Println("PODMAN_PROBE_OK")
+}
+`
+	if err := os.WriteFile(probeSrc, []byte(code), 0o644); err != nil {
+		t.Fatalf("write probe.go: %v", err)
+	}
+	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", probeBin, probeSrc)
+	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("compile static probe: %v\n%s", err, out)
+	}
+
+	tarPath := filepath.Join(tmp, "rootfs.tar")
+	tfFile, err := os.Create(tarPath)
+	if err != nil {
+		t.Fatalf("create tar: %v", err)
+	}
+	tw := tar.NewWriter(tfFile)
+	binBytes, _ := os.ReadFile(probeBin)
+	_ = tw.WriteHeader(&tar.Header{Name: "bin/probe", Mode: 0o755, Size: int64(len(binBytes))})
+	_, _ = tw.Write(binBytes)
+	for _, d := range []string{"work", "tmp", "sandbox-home"} {
+		_ = tw.WriteHeader(&tar.Header{Name: d, Typeflag: tar.TypeDir, Mode: 0o755})
+	}
+	_ = tw.Close()
+	_ = tfFile.Close()
+
+	imageTag := fmt.Sprintf("localhost/maintai-podman-qual:%d", time.Now().UnixNano())
+	imp := exec.CommandContext(ctx, "podman", "import", tarPath, imageTag)
+	if out, err := imp.CombinedOutput(); err != nil {
+		t.Skipf("rootless podman import unavailable on this host (%v): %s", err, out)
+	}
+	defer func() {
+		_ = exec.Command("podman", "rmi", "-f", imageTag).Run()
+	}()
+
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit.Store(true)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	sentinel := filepath.Join(tmp, "host-secret.txt")
+	_ = os.WriteFile(sentinel, []byte("HOST_SECRET"), 0o600)
+
+	workDir := filepath.Join(tmp, "work")
+	scratchDir := filepath.Join(tmp, "scratch")
+	_ = os.MkdirAll(workDir, 0o755)
+	_ = os.MkdirAll(filepath.Join(scratchDir, "home"), 0o700)
+
+	res, err := RunInSandbox(ctx, SandboxSpec{
+		Backend:        "podman",
+		Image:          imageTag,
+		NetworkPolicy:  "deny",
+		WorkDir:        workDir,
+		ScratchDir:     scratchDir,
+		TimeoutSeconds: 20,
+		Env: map[string]string{
+			"SENTINEL_PATH": sentinel,
+			"EGRESS_URL":    srv.URL,
+		},
+	}, []string{"/bin/probe"}, nil)
+	if err != nil {
+		t.Fatalf("RunInSandbox podman failed: %v (stderr=%s stdout=%s)", err, res.Stderr, string(res.Stdout))
+	}
+	if hit.Load() || !strings.Contains(string(res.Stdout), "PODMAN_PROBE_OK") {
+		t.Fatalf("unexpected podman probe output/egress hit=%v stdout=%q", hit.Load(), string(res.Stdout))
+	}
+	if b, err := os.ReadFile(filepath.Join(workDir, "podman_out.txt")); err != nil || string(b) != "written" {
+		t.Fatalf("expected /work/podman_out.txt writable by container UID, got %q err=%v", string(b), err)
+	}
+	if b, err := os.ReadFile(filepath.Join(scratchDir, "home", "junit-unit.xml")); err != nil || string(b) != "<testsuite/>" {
+		t.Fatalf("expected /sandbox-home/junit-unit.xml readable on host, got %q err=%v", string(b), err)
 	}
 }

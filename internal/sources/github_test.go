@@ -165,3 +165,31 @@ func TestAutoConfirmedEligibilityT07AndHTTPClient(t *testing.T) {
 		t.Fatalf("HTTPGitHubClient.GetIssue: %+v err=%v", iss, err)
 	}
 }
+
+func TestGitHubHTTPAuthErrorsReturnAuthDenied(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	clk := fixedClock{t: time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)}
+	st, err := state.OpenStore(ctx, filepath.Join(tmp, "state.db"), filepath.Join(tmp, "artifacts"), clk)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+	}))
+	defer srv.Close()
+
+	client := NewHTTPGitHubClient(srv.URL, "ghp_expired_0123456789abcdef", srv.Client())
+	_, err = ProcessGitHubPoll(ctx, st, clk, client, GitHubPollInput{
+		RepoID: "repo-1", RepoSlug: "org/orders", BaseRev: strings.Repeat("1", 40),
+	})
+	if core.ExitCodeOf(err) != core.ExitAuthDenied {
+		t.Fatalf("expected ExitAuthDenied for expired GitHub token (401), got %d (%v)", core.ExitCodeOf(err), err)
+	}
+	if strings.Contains(err.Error(), "ghp_expired") {
+		t.Fatalf("token leaked in error: %v", err)
+	}
+}

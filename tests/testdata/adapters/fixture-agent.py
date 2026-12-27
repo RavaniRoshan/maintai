@@ -43,6 +43,14 @@ def main() -> int:
 
     emit(task_id, run_id, 1, "progress", {"message": f"Starting fixture mode {mode}"})
 
+    if os.environ.get("MAINTAINER_RECORD_CONTEXT") == "1":
+        orders_dir = cwd / "src" / "orders"
+        if orders_dir.exists():
+            (orders_dir / "seen_context.json").write_text(
+                json.dumps({"contextRefs": req.get("contextRefs", []), "objective": req.get("objective", "")}),
+                encoding="utf-8",
+            )
+
     if mode == "fix-orders":
         pag = cwd / "src" / "orders" / "pagination.py"
         text = pag.read_text(encoding="utf-8")

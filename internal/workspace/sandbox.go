@@ -88,7 +88,7 @@ func RunInSandbox(ctx context.Context, spec SandboxSpec, argv []string, stdin []
 			return SandboxResult{}, core.MissingCapability("sandbox_image_missing", fmt.Sprintf("%s backend requires an image binding", backend))
 		}
 		cmdBin = rtPath
-		cmdArgs, sanitizedEnv = buildContainerArgs(spec, netPolicy, argv)
+		cmdArgs, sanitizedEnv = buildContainerArgs(backend, spec, netPolicy, argv)
 	default:
 		return SandboxResult{}, core.MissingCapability("sandbox_unsupported", fmt.Sprintf("unsupported sandbox backend %q", backend))
 	}
@@ -263,7 +263,10 @@ func buildBwrapArgs(spec SandboxSpec, netPolicy string, argv []string) ([]string
 	return args, []string{"PATH=" + envMap["PATH"]}
 }
 
-func buildContainerArgs(spec SandboxSpec, netPolicy string, argv []string) ([]string, []string) {
+func buildContainerArgs(backend string, spec SandboxSpec, netPolicy string, argv []string) ([]string, []string) {
+	sandboxHome := filepath.Join(spec.ScratchDir, "home")
+	_ = os.MkdirAll(sandboxHome, 0o700)
+
 	args := []string{
 		"run", "--rm", "-i",
 		"--cap-drop=ALL",
@@ -273,11 +276,16 @@ func buildContainerArgs(spec SandboxSpec, netPolicy string, argv []string) ([]st
 		"--memory=1024m",
 		"--cpus=1",
 		"--tmpfs", "/tmp:rw,noexec,nosuid,size=128m",
-		"--tmpfs", "/sandbox-home:rw,nosuid,size=64m",
+		"-v", sandboxHome + ":/sandbox-home:rw",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-		"-v", spec.WorkDir + ":/work:rw",
-		"-w", "/work",
 	}
+	if backend == "podman" {
+		args = append(args, "--userns=keep-id")
+	}
+	args = append(args,
+		"-v", spec.WorkDir+":/work:rw",
+		"-w", "/work",
+	)
 	if netPolicy == "deny" {
 		args = append(args, "--network=none")
 	}

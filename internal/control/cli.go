@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,12 @@ import (
 	"github.com/RavaniRoshan/maintai/internal/knowledge"
 	"github.com/RavaniRoshan/maintai/internal/runtime"
 	"github.com/RavaniRoshan/maintai/internal/state"
+)
+
+// Build metadata populated via `-ldflags` at build time.
+var (
+	Version = "0.1.0-dev"
+	Commit  = "unknown"
 )
 
 // RunCLI executes the `maintainer` CLI entrypoint and returns an exit code matching §13.
@@ -34,6 +41,20 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	subArgs := cleaned[1:]
 	if sub == "-h" || sub == "--help" || sub == "help" {
 		printUsage(stdout)
+		return core.ExitOK
+	}
+	if sub == "version" || sub == "--version" || sub == "-v" {
+		info := map[string]string{
+			"version":   Version,
+			"commit":    Commit,
+			"goVersion": goruntime.Version(),
+			"os":        goruntime.GOOS,
+			"arch":      goruntime.GOARCH,
+		}
+		if jsonOut {
+			return emitJSON(stdout, info)
+		}
+		fmt.Fprintf(stdout, "maintainer %s (%s %s/%s, %s)\n", info["version"], info["commit"], info["os"], info["arch"], info["goVersion"])
 		return core.ExitOK
 	}
 
@@ -912,7 +933,8 @@ Commands:
   logs       Show redacted audit logs for a task
   memory     Inspect, export, or approve portable knowledge and skills
   backup     Create or restore consistent state backups (create|restore)
-  bundle     Export or verify disconnected offline bundles (export|verify)`)
+  bundle     Export or verify disconnected offline bundles (export|verify)
+  version    Print version, commit, and target OS/architecture`)
 }
 
 var _ = knowledge.ApprovedKnowledge{}

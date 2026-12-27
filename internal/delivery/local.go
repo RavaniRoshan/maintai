@@ -51,6 +51,11 @@ func ExportLocalBundle(ctx context.Context, st *state.Store, in LocalExportInput
 		return LocalBundle{}, core.Blocked("insufficient_grade_for_ready", "ready disposition requires V3 or V4 verification")
 	}
 
+	in.Evidence = core.RedactEvidence(in.Evidence)
+	in.Patch = core.Redact(in.Patch)
+	in.Summary = core.Redact(in.Summary)
+	in.CheckCommand = core.Redact(in.CheckCommand)
+
 	sideEffectKey := fmt.Sprintf("%s:export:%s:%s", in.Task.TaskID, in.Evidence.CandidateTree, filepath.Clean(in.OutputDir))
 	ob, _, err := st.CreateOrGetOutbox(ctx, state.OutboxRecord{
 		OutboxID:      "ob_" + uuid.NewString()[:10],

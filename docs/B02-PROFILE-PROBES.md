@@ -12,10 +12,11 @@
 | Git | `git version 2.43.0` (`/usr/bin/git`) | **Pass** | Supports `git worktree`, `-c core.hooksPath=/dev/null`, `-c credential.helper=`. |
 | Python + pytest | `Python 3.12.3`, `pytest 9.0.3` (`/home/shiva/.local/bin/pytest`) | **Pass** | Supports `--junitxml` structured inventory reporting for B09. |
 | Bubblewrap (`bwrap`) | `bubblewrap 0.9.0` (`/usr/bin/bwrap`) | **Pass** | Verified `--ro-bind / / --dev /dev --proc /proc --unshare-net true` succeeds unprivileged. |
-| Podman | `podman version 4.9.3` (`/usr/bin/podman`, rootless `overlay`) | **Partial** | Rootless runtime available; zero local OCI images preloaded (`podman images` empty). |
+| Podman | `podman version 4.9.3` (`/usr/bin/podman`, rootless `overlay`) | **Pass (Offline Scratch OCI)** | Verified rootless `podman run --rm --userns=keep-id --cap-drop=ALL --security-opt=no-new-privileges --read-only --network=none` via `TestPodmanRootlessSandboxOffline` using a local static probe image tarball; `amd64` container writes to `/work` and `/sandbox-home` succeed while egress and sentinel access fail. |
 | Docker | `/home/shiva/.local/bin/docker` | **Blocked** | Wrapper points to absent `/tmp/opencode/docker-root/usr/bin/docker`; no Docker daemon running. |
+| ARM64 Cross-Build | `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build` | **Binary Built; Runtime Unrun** | Static `ELF 64-bit ARM aarch64` binary builds cleanly (`bin/maintainer-linux-arm64`); no ARM64 host/QEMU runtime available on this machine. |
 | Codex CLI | `codex-cli 0.180.0` (`/home/shiva/.local/bin/codex`) | **Binary & CLI Verified; Live Turn Unrun** | `codex exec --help` confirms `--json`, `--ephemeral`, `--sandbox {read-only,workspace-write,danger-full-access}`, `-C`, `--oss`, `--local-provider`, `--ignore-user-config`, `--ignore-rules`, stdin `-` prompt. Live API turn withheld to avoid unapproved external paid inference. |
-| Local Inference (`ollama` / `lmstudio`) | Not probed / unconfigured | **Unverified** | Local LLM runtime qualification deferred until target model/server endpoint is provisioned. |
+| Local Inference (`ollama`) | `http://127.0.0.1:11434/api/tags` | **Daemon Reachable; Zero Models** | Local `ollama serve` daemon is running (`{"models":[]}`), so no local model weights are pre-pulled for live turn throughput benchmarks. |
 
 ## Qualification Implications
 1. Primary verifiable local sandbox on this workstation today is `bwrap` (`--unshare-net`), while `podman` and `docker` drivers remain supported in `internal/workspace` whenever an OCI image and daemon are configured.

@@ -4,11 +4,11 @@
 
 | Component | Tested Version / Target | Status | Notes |
 | --- | --- | --- | --- |
-| OS / Arch | Linux `x86_64` (`linux/amd64`) | **Tested** | `bwrap 0.9.0` namespace + `--unshare-net --unshare-pid` isolation verified. `linux/arm64` remains untested on hardware. |
-| Go Toolchain | Go `1.27.2` (pure-Go SQLite via `modernc.org/sqlite`) | **Tested** | Builds static/CGo-free `./bin/maintainer` and runs `go test -json` verification. |
+| OS / Arch | Linux `x86_64` (`linux/amd64`) / `linux/arm64` build | **Tested (`amd64`), Cross-Built (`arm64`)** | `bwrap 0.9.0` & rootless `podman 4.9.3` `--network=none` verified on `amd64`. Static `linux/arm64` builds cleanly (`make build-arm64`), untested on ARM64 hardware. |
+| Go Toolchain | Go `1.27.2` (pure-Go SQLite via `modernc.org/sqlite`) | **Tested** | Builds static/CGo-free `./bin/maintainer` & `./bin/maintainer-linux-arm64` and runs `go test -json` verification. |
 | Python Runner | Python `3.12.3` + `pytest 9.0.3` (`--junitxml`) | **Tested** | Counterfactual `B` / `B+T` / `B+P+T` witness + tamper/setup detection verified. |
 | Node Runner | Node `v24.21.0` (`node --test --test-reporter=tap`) | **Tested** | Counterfactual `B` / `B+T` / `B+P+T` witness verified on `calc-node`. |
-| OCI Containers | `podman 4.9.3` (rootless), `docker` | **Builder Ready / Unrun** | Container CLI flags implemented; host had zero preloaded OCI images and no Docker daemon. |
+| OCI Containers | `podman 4.9.3` (rootless), `docker` | **Podman Tested; Docker Builder Ready** | Rootless Podman (`--userns=keep-id --cap-drop=ALL --read-only --network=none`) verified offline (`TestPodmanRootlessSandboxOffline`); `Containerfile` included; host lacks Docker daemon. |
 | Codex CLI | `codex-cli 0.180.0` | **CLI/Stream Tested; Live API Unrun** | Command flags and JSONL normalization verified; live paid turns withheld in offline test runs. |
 | GitHub API | REST v3 (`HTTPGitHubClient`) + `PublishGuardedPR` | **HTTP Mock Tested; Live Unrun** | Tested via `httptest.Server` and timeout reconciliation doubles; live GitHub App runs require explicit operator credentials. |
 

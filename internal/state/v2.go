@@ -533,6 +533,12 @@ func (s *Store) SettleReservation(ctx context.Context, taskID, runID string, use
 	})
 }
 
+// ReleaseReservation closes an unused budget reservation when a run aborts before invoking an adapter.
+func (s *Store) ReleaseReservation(ctx context.Context, taskID, runID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE ledger SET settled = 1, reserved_seconds = 0 WHERE task_id = ? AND run_id = ? AND kind = 'reservation'`, taskID, runID)
+	return err
+}
+
 // RecoverAfterRestart fences stale leases, clears abandoned path locks, and marks orphaned running executions lost (R18, B14).
 func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
 	now := s.nowStr()
@@ -555,6 +561,12 @@ func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
 		return nil
 	})
 	return recovered, err
+}
+
+// UpdateTaskRemoteMarker records published remote PR/issue linkage without mutating state.
+func (s *Store) UpdateTaskRemoteMarker(ctx context.Context, taskID, marker string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET remote_marker = ?, updated_at = ? WHERE task_id = ?`, marker, s.nowStr(), taskID)
+	return err
 }
 
 // ActiveLeaseCount returns the number of active leases and global queue counts for health reporting.

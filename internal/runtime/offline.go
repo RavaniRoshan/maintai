@@ -84,11 +84,13 @@ checks:
 	files = append(files, "installation.template.yaml")
 
 	licenseInv := `# Third-Party License Inventory (Offline Kit)
-- maintainer: Apache-2.0 (provisional)
-- gopkg.in/yaml.v3: MIT / Apache-2.0
-- github.com/santhosh-tekuri/jsonschema/v6: Apache-2.0
-- modernc.org/sqlite: BSD-3-Clause
-- github.com/google/uuid: BSD-3-Clause
+- github.com/RavaniRoshan/maintai: Apache-2.0
+- gopkg.in/yaml.v3@v3.0.1: MIT / Apache-2.0
+- github.com/santhosh-tekuri/jsonschema/v6@v6.0.3: Apache-2.0
+- modernc.org/sqlite@v1.60.1: BSD-3-Clause (SQLite C translation in Public Domain)
+- github.com/google/uuid@v1.6.0: BSD-3-Clause
+- golang.org/x/sys@v0.48.0: BSD-3-Clause
+- golang.org/x/text@v0.14.0: BSD-3-Clause
 `
 	if err := os.WriteFile(filepath.Join(outDir, "LICENSES.md"), []byte(licenseInv), 0o644); err != nil {
 		return err
@@ -102,7 +104,7 @@ checks:
 		OS:               runtime.GOOS,
 		GoVersion:        runtime.Version(),
 		OfflineMode:      true,
-		LicenseCandidate: "Apache-2.0 (provisional)",
+		LicenseCandidate: "Apache-2.0",
 		Files:            files,
 		CreatedAt:        s.clock.Now().UTC().Format(time.RFC3339Nano),
 	}

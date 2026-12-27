@@ -89,6 +89,7 @@ func CollectDiff(ctx context.Context, ws *SandboxWorkspace, writePaths, protecte
 	}
 
 	var changed []string
+	changedSet := make(map[string]struct{})
 	for _, line := range strings.Split(strings.TrimSpace(nameStatus), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -98,8 +99,13 @@ func CollectDiff(ctx context.Context, ws *SandboxWorkspace, writePaths, protecte
 			return DiffResult{}, core.AuthDenied("write_path_violation", fmt.Sprintf("candidate modified %q outside allowed writePaths %v", line, writePaths))
 		}
 		changed = append(changed, line)
+		changedSet[line] = struct{}{}
 	}
 	sort.Strings(changed)
+
+	if err := checkCandidateCaseCollisions(ctx, stageDir, changedSet); err != nil {
+		return DiffResult{}, err
+	}
 
 	patchOut, err := runGitOutput(ctx, stageDir, "diff", "--cached", "--binary")
 	if err != nil {
@@ -116,4 +122,31 @@ func CollectDiff(ctx context.Context, ws *SandboxWorkspace, writePaths, protecte
 		Patch:         patchOut,
 		ChangedFiles:  changed,
 	}, nil
+}
+
+func checkCandidateCaseCollisions(ctx context.Context, stageDir string, changedSet map[string]struct{}) error {
+	if len(changedSet) == 0 {
+		return nil
+	}
+	raw, err := runGitBytes(ctx, stageDir, "ls-files", "-z")
+	if err != nil {
+		return err
+	}
+	seenLower := make(map[string]string)
+	for _, entry := range strings.Split(string(raw), "\x00") {
+		if entry == "" {
+			continue
+		}
+		lower := strings.ToLower(entry)
+		if prev, exists := seenLower[lower]; exists && prev != entry {
+			_, prevChanged := changedSet[prev]
+			_, curChanged := changedSet[entry]
+			if prevChanged || curChanged {
+				return core.InvalidInput("case_colliding_path", fmt.Sprintf("case-colliding paths in candidate tree: %q and %q", prev, entry))
+			}
+		} else {
+			seenLower[lower] = entry
+		}
+	}
+	return nil
 }

@@ -194,3 +194,93 @@ func TestDaemonUnixSocketAsyncTaskIdempotencyAndControlsT13(t *testing.T) {
 		t.Fatalf("backup restore failed code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 }
+
+func TestDaemonBackgroundScheduleTickerRunsAndStopsCleanly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	homeDir := filepath.Join(t.TempDir(), "home")
+	repoDir := setupOrdersCheckout(t)
+	mDir := filepath.Join(repoDir, ".maintainer")
+	_ = os.MkdirAll(mDir, 0o755)
+	_ = os.WriteFile(filepath.Join(mDir, "maintainer.yaml"), []byte(`apiVersion: maintainer/v1
+kind: Maintainer
+metadata:
+  name: orders
+spec:
+  mode: daemon
+  source: github
+  agents:
+    - name: orders
+      engine: local-worker
+      instructions: Repair order pagination with regression tests.
+      writePaths: [src/orders, tests/orders]
+      triggers: [manual, schedule]
+      scheduleUTC: "*/5 * * * *"
+      authorization: trusted
+      checks: [unit-tests]
+      limits:
+        taskSeconds: 900
+        maxAttempts: 2
+        maxRevisions: 5
+        maxParallel: 1
+  verification:
+    readyMinimum: V3
+    allowDraft: true
+  memory:
+    observations: scoped
+    skills: approved
+`), 0o644)
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@e")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("add", ".maintainer/maintainer.yaml")
+	git("commit", "-m", "schedule")
+
+	writeControlInst(t, homeDir)
+	svc, err := runtime.NewService(ctx, homeDir, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Close()
+
+	applyRes, err := svc.Apply(ctx, repoDir, "")
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	schedsBefore, _ := svc.Store().ListSchedules(ctx, applyRes.RepoID)
+	if len(schedsBefore) != 1 {
+		t.Fatalf("expected 1 registered schedule, got %+v", schedsBefore)
+	}
+	past := time.Now().UTC().Add(-20 * time.Minute)
+	schedsBefore[0].LastRunAt = past.Format(time.RFC3339Nano)
+	schedsBefore[0].NextRunAt = past.Add(5 * time.Minute).Format(time.RFC3339Nano)
+	if err := svc.Store().UpsertSchedule(ctx, schedsBefore[0]); err != nil {
+		t.Fatalf("UpsertSchedule: %v", err)
+	}
+
+	srv, err := StartDaemonServerWithOptions(ctx, svc, DaemonOptions{TickInterval: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("StartDaemonServerWithOptions: %v", err)
+	}
+	defer srv.Shutdown(context.Background())
+
+	deadline := time.Now().Add(3 * time.Second)
+	triggered := false
+	for time.Now().Before(deadline) {
+		scheds, err := svc.Store().ListSchedules(ctx, applyRes.RepoID)
+		if err == nil && len(scheds) == 1 && scheds[0].LastRunAt != schedsBefore[0].LastRunAt {
+			triggered = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !triggered {
+		scheds, _ := svc.Store().ListSchedules(ctx, applyRes.RepoID)
+		t.Fatalf("expected daemon background ticker to run due schedule, got %+v", scheds)
+	}
+}

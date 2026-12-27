@@ -33,3 +33,15 @@ func TestCLIUnknownCommandAndGlobalJSONFlagPositions(t *testing.T) {
 		t.Fatalf("expected help output and exit 0, got code=%d out=%q", code, out.String())
 	}
 }
+
+func TestCLIVersionFlag(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := RunCLI(context.Background(), []string{"--version", "--json"}, &out, &errBuf)
+	if code != core.ExitOK {
+		t.Fatalf("expected ExitOK for --version, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil || payload["version"] == "" || payload["os"] == "" || payload["arch"] == "" {
+		t.Fatalf("expected version JSON with os/arch, got %q err=%v", out.String(), err)
+	}
+}

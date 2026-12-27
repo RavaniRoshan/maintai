@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -87,6 +88,9 @@ func (c *HTTPGitHubClient) ListIssueEvents(ctx context.Context, repoSlug, etag s
 	if resp.StatusCode == http.StatusNotModified {
 		return nil, etag, nil
 	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, "", core.AuthDenied("github_token_invalid", fmt.Sprintf("github events API denied credentials (HTTP %d)", resp.StatusCode))
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, "", fmt.Errorf("github events API returned HTTP %d", resp.StatusCode)
 	}
@@ -145,6 +149,9 @@ func (c *HTTPGitHubClient) GetIssue(ctx context.Context, repoSlug string, number
 		return GitHubIssue{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return GitHubIssue{}, core.AuthDenied("github_token_invalid", fmt.Sprintf("github issue API denied credentials (HTTP %d)", resp.StatusCode))
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return GitHubIssue{}, fmt.Errorf("github issue API returned HTTP %d", resp.StatusCode)
 	}
@@ -214,6 +221,10 @@ func ProcessGitHubPoll(ctx context.Context, st *state.Store, clk core.Clock, cli
 	etag, _ := st.GetCursor(ctx, etagKey)
 	events, nextETag, err := client.ListIssueEvents(ctx, in.RepoSlug, etag)
 	if err != nil {
+		var ce *core.Error
+		if errors.As(err, &ce) {
+			return GitHubPollSummary{}, err
+		}
 		return GitHubPollSummary{}, core.Uncertain("github_poll_failed", err.Error())
 	}
 
@@ -300,53 +311,11 @@ func ProcessGitHubPoll(ctx context.Context, st *state.Store, clk core.Clock, cli
 			if err != nil {
 				return sum, err
 			}
-			snapshot := formatIssueSnapshot(iss)
-			allowedPaths := in.Policy.WritePaths
-			perms := []string{"investigate", "implement", "verify", "publish"}
-			nextState := core.TaskAuthorized
-			if ev.Label == "maintainer:investigate" {
-				allowedPaths = []string{}
-				perms = []string{"investigate"}
-				nextState = core.TaskInvestigating
-			}
-			grant := state.GrantRecord{
-				GrantID:       "g_" + uuid.NewString()[:10],
-				RepoID:        in.RepoID,
-				CanonicalKey:  canonicalKey,
-				Actor:         ev.Actor,
-				SourceKind:    "github",
-				IssueSnapshot: snapshot,
-				AllowedPaths:  allowedPaths,
-				Permissions:   perms,
-				MaxSeconds:    in.Policy.Limits.TaskSeconds,
-				MaxAttempts:   in.Policy.Limits.MaxAttempts,
-				MaxRevisions:  in.Policy.Limits.MaxRevisions,
-				ExpiresAt:     clk.Now().UTC().Add(7 * 24 * time.Hour),
-				Validity:      core.GrantActive,
-				PolicyRev:     "1",
-			}
-			task := state.TaskRecord{
-				TaskID:            taskIDFor(canonicalKey),
-				CanonicalKey:      canonicalKey,
-				RepoID:            in.RepoID,
-				AgentName:         in.Policy.Agent.Name,
-				SourceKind:        "github",
-				ObjectiveSnapshot: snapshot,
-				State:             nextState,
-				GrantID:           grant.GrantID,
-				BaseRev:           in.BaseRev,
-				Version:           1,
-				CheckpointJSON:    `{"step":"authorized","label":"` + ev.Label + `"}`,
-			}
-			existingTask, created, err := st.CreateOrGetTaskWithGrant(ctx, task, grant)
+			_, created, upgraded, err := IngestGitHubIssueTask(ctx, st, clk, in.RepoSlug, in.RepoID, in.BaseRev, ev.Actor, in.Policy, iss, ev.Label)
 			if err != nil {
 				return sum, err
 			}
-			if created {
-				sum.AuthorizedTasks++
-			} else if existingTask.State == core.TaskInvestigating || existingTask.State == core.TaskWaiting {
-				// Upgrade triage task once trusted label arrives.
-				_ = st.UpdateTaskState(ctx, existingTask.TaskID, existingTask.Version, nextState, `{"step":"authorized","upgradedFromTriage":true}`)
+			if created || upgraded {
 				sum.AuthorizedTasks++
 			}
 
@@ -377,6 +346,71 @@ func ProcessGitHubPoll(ctx context.Context, st *state.Store, clk core.Clock, cli
 		_ = st.SetCursor(ctx, etagKey, nextETag)
 	}
 	return sum, nil
+}
+
+// IngestGitHubIssueTask canonically creates or upgrades a bounded task + durable grant for a GitHub issue (§17).
+func IngestGitHubIssueTask(
+	ctx context.Context,
+	st *state.Store,
+	clk core.Clock,
+	repoSlug, repoID, baseRev, actor string,
+	pol policy.EffectivePolicy,
+	iss GitHubIssue,
+	triggerLabel string,
+) (state.TaskRecord, bool, bool, error) {
+	if clk == nil {
+		clk = core.RealClock{}
+	}
+	canonicalKey := fmt.Sprintf("github:%s#%d", repoSlug, iss.Number)
+	snapshot := formatIssueSnapshot(iss)
+	allowedPaths := pol.WritePaths
+	perms := []string{"investigate", "implement", "verify", "publish"}
+	nextState := core.TaskAuthorized
+	if triggerLabel == "maintainer:investigate" {
+		allowedPaths = []string{}
+		perms = []string{"investigate"}
+		nextState = core.TaskInvestigating
+	}
+	grant := state.GrantRecord{
+		GrantID:       "g_" + uuid.NewString()[:10],
+		RepoID:        repoID,
+		CanonicalKey:  canonicalKey,
+		Actor:         actor,
+		SourceKind:    "github",
+		IssueSnapshot: snapshot,
+		AllowedPaths:  allowedPaths,
+		Permissions:   perms,
+		MaxSeconds:    pol.Limits.TaskSeconds,
+		MaxAttempts:   pol.Limits.MaxAttempts,
+		MaxRevisions:  pol.Limits.MaxRevisions,
+		ExpiresAt:     clk.Now().UTC().Add(7 * 24 * time.Hour),
+		Validity:      core.GrantActive,
+		PolicyRev:     "1",
+	}
+	task := state.TaskRecord{
+		TaskID:            taskIDFor(canonicalKey),
+		CanonicalKey:      canonicalKey,
+		RepoID:            repoID,
+		AgentName:         pol.Agent.Name,
+		SourceKind:        "github",
+		ObjectiveSnapshot: snapshot,
+		State:             nextState,
+		GrantID:           grant.GrantID,
+		BaseRev:           baseRev,
+		Version:           1,
+		CheckpointJSON:    fmt.Sprintf(`{"step":"authorized","label":%q}`, triggerLabel),
+	}
+	existingTask, created, err := st.CreateOrGetTaskWithGrant(ctx, task, grant)
+	if err != nil {
+		return state.TaskRecord{}, false, false, err
+	}
+	if !created && (existingTask.State == core.TaskInvestigating || existingTask.State == core.TaskWaiting) && nextState == core.TaskAuthorized {
+		if err := st.UpdateTaskState(ctx, existingTask.TaskID, existingTask.Version, nextState, `{"step":"authorized","upgradedFromTriage":true}`); err == nil {
+			updated, _ := st.GetTask(ctx, existingTask.TaskID)
+			return updated, false, true, nil
+		}
+	}
+	return existingTask, created, false, nil
 }
 
 // EvaluateAutoFixEligibility enforces machine-checkable deterministic rules for auto-confirmed agents (R07, T07).

@@ -60,11 +60,25 @@ func AcquireWriterLock(homeDir string) (*os.File, error) {
 	return f, nil
 }
 
+// DaemonOptions configures optional daemon background tick timing.
+type DaemonOptions struct {
+	TickInterval time.Duration
+}
+
 // StartDaemonServer acquires the writer lock, recovers interrupted runs, binds an owner-only Unix
 // socket with SO_PEERCRED verification, and serves the §25 HTTP/JSON API.
 func StartDaemonServer(ctx context.Context, svc *runtime.Service) (*DaemonServer, error) {
+	return StartDaemonServerWithOptions(ctx, svc, DaemonOptions{TickInterval: 30 * time.Second})
+}
+
+// StartDaemonServerWithOptions starts DaemonServer with explicit background schedule tick configuration.
+func StartDaemonServerWithOptions(ctx context.Context, svc *runtime.Service, opts DaemonOptions) (*DaemonServer, error) {
 	if svc == nil {
 		return nil, core.InvalidInput("nil_service", "service is required")
+	}
+	tick := opts.TickInterval
+	if tick <= 0 {
+		tick = 30 * time.Second
 	}
 	lockFile, err := AcquireWriterLock(svc.HomeDir())
 	if err != nil {
@@ -125,6 +139,21 @@ func StartDaemonServer(ctx context.Context, svc *runtime.Service) (*DaemonServer
 	verifiedLn := &peerVerifiedListener{Listener: ln, expectedUID: uint32(os.Geteuid())}
 	go func() {
 		_ = s.httpSrv.Serve(verifiedLn)
+	}()
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(tick)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.baseCtx.Done():
+				return
+			case now := <-ticker.C:
+				_, _ = s.svc.RunScheduleTick(s.baseCtx, now.UTC())
+			}
+		}
 	}()
 
 	return s, nil

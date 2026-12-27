@@ -110,3 +110,31 @@ func Redact(s string) string {
 	s = reBasicURL.ReplaceAllString(s, "${1}[REDACTED]${3}")
 	return s
 }
+
+// RedactEvidence scrubs free-text evidence fields before database or bundle persistence (§28).
+func RedactEvidence(ev VerificationEvidence) VerificationEvidence {
+	ev.EnvironmentRef = Redact(ev.EnvironmentRef)
+	ev.WitnessRef = Redact(ev.WitnessRef)
+	if len(ev.ExistingFailures) > 0 {
+		out := make([]string, len(ev.ExistingFailures))
+		for i, v := range ev.ExistingFailures {
+			out[i] = Redact(v)
+		}
+		ev.ExistingFailures = out
+	}
+	if len(ev.NewFailures) > 0 {
+		out := make([]string, len(ev.NewFailures))
+		for i, v := range ev.NewFailures {
+			out[i] = Redact(v)
+		}
+		ev.NewFailures = out
+	}
+	if len(ev.Gaps) > 0 {
+		out := make([]string, len(ev.Gaps))
+		for i, v := range ev.Gaps {
+			out[i] = Redact(v)
+		}
+		ev.Gaps = out
+	}
+	return ev
+}
