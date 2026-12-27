@@ -147,9 +147,14 @@ func TestCodexAdapterBuildsControlledCommandAndNormalizesEvents(t *testing.T) {
 		Limits:      core.AdapterLimits{RemainingSeconds: 60, RemainingAttempts: 1, MaxOutputBytes: 65536},
 	}
 
-	argv := BuildCodexExecArgv("codex", req, policy.EngineBinding{ModelDestination: "local-only"})
+	argv := BuildCodexExecArgv("codex", req, policy.EngineBinding{
+		ModelDestination: "local-only",
+		LocalProvider:    "ollama",
+		Model:            "qwen2.5-coder:3b",
+	})
 	joined := strings.Join(argv, " ")
-	if !strings.Contains(joined, "exec --json --ephemeral") || !strings.Contains(joined, "--sandbox workspace-write") {
+	if !strings.Contains(joined, "exec --json --ephemeral") || !strings.Contains(joined, "--sandbox workspace-write") ||
+		!strings.Contains(joined, "--local-provider ollama") || !strings.Contains(joined, "-m qwen2.5-coder:3b") {
 		t.Fatalf("unexpected codex argv: %v", argv)
 	}
 

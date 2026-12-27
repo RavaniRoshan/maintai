@@ -118,8 +118,12 @@ func VerifyCandidate(ctx context.Context, in VerifyInput) (core.VerificationEvid
 	if extraGap != "" {
 		gaps = append(gaps, extraGap)
 	}
-	if disposition == core.DispositionDraft && len(gaps) == 0 {
-		gaps = append(gaps, "verification did not satisfy full readiness threshold")
+	if (disposition == core.DispositionDraft || disposition == core.DispositionBlocked) && len(gaps) == 0 {
+		if !requiredPassed && strings.TrimSpace(bptRun.CombinedOutput) != "" {
+			gaps = append(gaps, fmt.Sprintf("required checks failed on B+P+T: %s", summarizeCheckOutput(bptRun.CombinedOutput)))
+		} else {
+			gaps = append(gaps, "verification did not satisfy readiness threshold")
+		}
 	}
 
 	ev := core.VerificationEvidence{
@@ -401,12 +405,15 @@ func compareAgainstBaseline(baseRun, bptRun checkSuiteResult, hasWitness bool) (
 			witnessSeen = true
 			if candTC.Status == "fail" || candTC.Status == "error" {
 				candWitness = core.CandidateFail
+				gaps = append(gaps, fmt.Sprintf("candidate witness %q %s on B+P+T: %s", id, candTC.Status, summarizeCheckOutput(bptRun.CombinedOutput)))
 			} else if candTC.Status == "skipped" || candTC.IsSetup {
 				candWitness = core.CandidateInconclusive
+				gaps = append(gaps, fmt.Sprintf("candidate witness %q was %s on B+P+T", id, candTC.Status))
 			}
 		}
 		if !witnessSeen && !bptRun.RequiredPassed {
 			candWitness = core.CandidateFail
+			gaps = append(gaps, "candidate required checks failed without a passing witness")
 		}
 	}
 
@@ -469,4 +476,12 @@ func nonEmpty(v, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func summarizeCheckOutput(raw string) string {
+	clean := strings.TrimSpace(core.Redact(raw))
+	if len(clean) <= 1600 {
+		return clean
+	}
+	return "..." + clean[len(clean)-1600:]
 }

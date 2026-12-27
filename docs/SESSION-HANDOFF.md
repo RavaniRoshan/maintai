@@ -15,3 +15,101 @@
 ## Remaining Non-Automatable / Operator Environment Steps
 1. **Physical `linux/arm64` & Docker Runtime:** `bin/maintainer-linux-arm64` cross-compiles cleanly (`CGO_ENABLED=0`), while ARM64 execution and Docker daemon execution require external target hosts.
 2. **Live Models, GitHub App & 25-Case Human Pilot:** `ollama serve` is reachable on `127.0.0.1:11434` with `"models":[]` (no weights pulled), live Codex API turns / external GitHub PRs require explicit operator credentials, and `docs/spec/05-pilot-worksheet.md` requires real consenting repositories.
+
+## Session 5 · Adaptive routing specification patch
+
+The documentation patch proposes R25–R29, B19–B24 and T25–T39. It adds an
+operator-owned routing file with a Draft 2020-12 design schema, five routed YAML
+fixtures and the existing single-model example as the compatibility case.
+`make validate-spec` passed with five schemas, eleven examples and 23 negative
+checks. `go vet ./...` and `go test -race ./...` passed on the existing working tree.
+The routing acceptance cases remain unrun.
+
+Begin implementation at B19 when authorized. First qualify model and destination
+controls for one compatible local/hosted adapter and engine combination. Confirm
+operator defaults for routing depth and cost with fixture data before publishing
+default profiles. B20 and B21 are prerequisites for B22. See
+[ADR 0005](adr/0005-runtime-owned-model-routing.md) and the
+[routing backlog](spec/03-roadmap-and-backlog.md#adaptive-routing-delivery).
+
+The pre-existing dirty tree includes the Ollama worker, live model tests and
+changes to Codex, verifier and workspace behavior. It was outside the scope
+of the routing documentation patch. Ollama's local inventory reported a pulled
+model during inspection. A successful live V3 repair, Docker runtime and physical
+ARM64 qualification still need recorded evidence. The external paired pilot
+still needs consenting repositories and authorized provider access.
+
+## Session 6 · Routing implementation and local verification
+
+The running CLI and daemon load the optional registry and pin its effective digest
+in plans and routed tasks. The compatible inference adapter sends bounded
+structured requests with no redirects or worker-held provider credentials.
+SQLite migration 3 records durable attempts, policy approval and atomic budget
+charges. Escalation resumes from scoped checkpoints and uses the original
+counterfactual verifier. Local fixture results cover restricted approval after
+restart, V3 evidence and an outage with an authorized fallback and a filtered
+cloud candidate. Direct CLI exposed the preloaded Ollama endpoint to a synthetic
+probe only, which succeeded and reported 63 input and 15 output tokens. Using schema-constrained
+file proposals, the live local issue produced V2 draft evidence, with the baseline
+suite intact and no isolated regression witness. A synthetic second-tier repair
+carried a scoped candidate into its next workspace and independently reached V3.
+The Linux ARM64 static binary cross-build succeeded, while hardware execution
+remains pending.
+
+Model status, cost and verification cohorts, and an explicit within-profile
+historical ranking mode are available. Runtime-enforced GPU metering, additional
+qualified engine/provider mappings, review and CI routing event integration,
+provider-verified receipt reconciliation, and fleet optimization remain open.
+An operator can reconcile a stopped request to release its slot while preserving
+unknown cost and token exposure.
+The current native route processes bounded implementation prompts. Legacy Codex
+and executable paths remain available with routing disabled.
+
+Continue qualification with the founder-selected engine and hosted endpoint.
+Run one hosted and one live disconnected V3 repair and record the complete
+T25–T39 matrix. Preserve the other in-progress Ollama and sandbox changes.
+
+Final checks on the implementation passed with `go vet ./...`,
+`go test -race ./...`, `MAINTAINER_LIVE_OLLAMA=0 make test-e2e`,
+`make validate-spec` and `git diff --check`. The separate live local probe and V2
+draft experiment above supply the recorded model evidence.
+
+## Session 7 · Live proxy qualification and connected review
+
+The opt-in `TestLiveRoutedOllamaProxyRepair` reached V3 through a loopback
+OpenAI-compatible proxy backed by preloaded Ollama. The primary provider returned
+a controlled 503. The planned fallback used 245 input and 101 output tokens on
+the recorded run. The original test suite was intact, with the added witness
+failing on base and passing on the candidate. This was a guided change fixture.
+The separate unassisted orders repair through the legacy executable adapter
+failed verification when the regression still failed on the candidate. The
+Codex/Ollama investigation call normalized usage successfully.
+
+Connected publication now constructs a commit from the independently verified
+tree and updates only the owned branch with an explicit expected head. A
+temporary bare Git fixture confirmed the default branch and later reviewer
+commits are preserved. Published tasks remain in review. Refreshing a tracked
+PR records trusted review or allowlisted CI signals for its exact head.
+A full fixture confirmed an approved CI failure selected the configured revision
+model, reached V3 again and updated the existing PR branch under its prior head.
+The operator starts that revision through `resume`. Optional daemon polling
+refreshes review state without launching new model runs.
+
+The hosted synthetic test is ready for an explicitly authorized model and
+private token-file path. No hosted credentials were available during local
+qualification. A production hosted repair, real GitHub App repository exercise,
+hardware-level GPU quotas, physical ARM64 execution and the consenting external
+pilot remain open. The generic compatible endpoint keeps failing closed on
+unsupported hard GPU quotas.
+
+## Session 8 · Docker Desktop 29.9.3, Unassisted Ollama V3 & Codex-in-Bwrap Hardening
+
+1. **Real Docker Runtime (`29.9.3`):** `ResolveContainerBinary("docker")` bypasses dead `/home/shiva/.local/bin/docker` and `~/bin/docker` wrappers to select `/usr/bin/docker`. `Containerfile` built (`golang:1.27.2` -> `debian:bookworm-slim`) and passed hardened `--cap-drop=ALL --security-opt=no-new-privileges --read-only --network=none` smoke verification (`--version --json`, `bundle export`/`verify`, `init`, `validate`, `plan`), and `TestContainerFullMaintenanceCycleV3AndCLI` passed for both `podman` (`13.35s`) and `docker` (`9.75s`). `HasSandboxCapabilities` also detects `/usr/bin/docker`.
+2. **Codex + Ollama + Verifier Fixes:**
+   - `ExtraROPathsForCommand` now follows symlink chains (`os.Readlink` + `filepath.EvalSymlinks`) so `/home/shiva/.local/bin/codex` -> `~/.codex/packages/standalone/current/bin/codex` runs inside `bwrap` without exposing `~/.codex/auth.json` or `sessions/`.
+   - `CodexAdapter` (`BuildCodexExecArgv`, `Execute`, `NormalizeCodexJSONL`) passes `--skip-git-repo-check`, `--local-provider` / `-m`, and `-c approval_policy="never"`, resolves bare `codex` on host/bwrap `PATH`, and surfaces `item.completed` `error`/`warning` metadata items cleanly.
+   - `internal/evidence/verifier.go` populates clear diagnostic `gaps` whenever `candidateWitness` or required `B+P+T` checks fail so `verification_blocked` never omits the failing test details.
+3. **Live Local Model Qualification (`ollama 0.31.1` + `qwen2.5-coder:3b` on RTX 3050 GPU):**
+   - Added generic Adapter v1 worker `examples/adapters/ollama-worker.py` (`writePaths`-restricted `/api/chat` client) and `tests/e2e/ollama_live_e2e_test.go`.
+   - `TestLiveOllamaAdapterV1OrdersPyV3AndHeldOutOracle` now achieves reproducible `V3` / `ready` (`16.0–19.4s`, `911` input / `698` output tokens across three consecutive `-race` runs, plus passing the held-out B01 oracle).
+   - `TestLiveRoutedOllamaProxyRepair` passes `V3` (`4.95s`, `250` in / `101` out), and `TestLiveCodexCLIWithOllamaInBwrap` passes inside `bwrap` (`2.71s` warm, `1054` in / `62` out, zero approval warnings; full autonomous Codex OSS file editing awaits a larger tool-calling model since `qwen2.5-coder:3b` lacks Codex metadata and emits JSON blocks in text).

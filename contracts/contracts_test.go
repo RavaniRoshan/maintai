@@ -129,8 +129,8 @@ func TestEmbeddedSchemasValidateExamplesAndRejectBadPayloads(t *testing.T) {
 
 	// Embedded FS must contain no unexpected non-schema docs.
 	entries, err := fs.ReadDir(contracts.FS, ".")
-	if err != nil || len(entries) != 4 {
-		t.Fatalf("expected 4 embedded schema files, got %d err=%v", len(entries), err)
+	if err != nil || len(entries) != 5 {
+		t.Fatalf("expected 5 embedded schema files, got %d err=%v", len(entries), err)
 	}
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".schema.json") {

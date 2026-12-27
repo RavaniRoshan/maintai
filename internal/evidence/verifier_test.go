@@ -275,3 +275,55 @@ func TestCounterfactualUnreproducedFixBecomesQualifiedDraftT11(t *testing.T) {
 		t.Fatalf("expected V2 qualified draft with gap disclosure, got %+v", ev)
 	}
 }
+
+func TestCounterfactualBlockedWitnessPopulatesGaps(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bwrap unavailable")
+	}
+	ctx := context.Background()
+	v, _ := policy.NewEmbeddedValidator()
+	repoDir, base := setupGitFixture(t, "orders-py")
+	stateDir := t.TempDir()
+
+	ws, err := workspace.PrepareSandboxWorkspace(ctx, stateDir, repoDir, base, "cand-bad-witness")
+	if err != nil {
+		t.Fatalf("PrepareSandboxWorkspace: %v", err)
+	}
+	defer ws.Cleanup()
+
+	// Add a regression test without fixing pagination.py so candidateWitness fails on B+P+T.
+	regPath := filepath.Join(ws.WorkDir, "tests", "orders", "test_still_broken.py")
+	_ = os.WriteFile(regPath, []byte(
+		"from orders.pagination import paginate_orders\n\n"+
+			"def test_still_broken_100():\n"+
+			"    orders = [{'id': i + 1} for i in range(100)]\n"+
+			"    assert len(paginate_orders(orders, 1, 100)['items']) == 100\n",
+	), 0o644)
+
+	diffRes, err := workspace.CollectDiff(ctx, ws, []string{"src/orders", "tests/orders"}, policy.DefaultProtectedPaths)
+	if err != nil {
+		t.Fatalf("CollectDiff: %v", err)
+	}
+
+	ev, err := VerifyCandidate(ctx, VerifyInput{
+		Validator:      v,
+		StateDir:       stateDir,
+		RepoRoot:       repoDir,
+		TaskID:         "t_badw",
+		RunID:          "r_badw",
+		BaseRev:        base,
+		Candidate:      diffRes,
+		SandboxBackend: "bwrap",
+		Checks: map[string]policy.CheckBinding{
+			"orders-unit": {Argv: []string{"pytest"}, Workdir: ".", Timeout: 30, Kind: "pytest"},
+		},
+		ReadyMinimum: core.GradeV3,
+		AllowDraft:   true,
+	})
+	if err != nil {
+		t.Fatalf("VerifyCandidate: %v", err)
+	}
+	if ev.Disposition != core.DispositionBlocked || ev.CandidateWitness != core.CandidateFail || len(ev.Gaps) == 0 {
+		t.Fatalf("expected V0 blocked with non-empty diagnostic gaps, got %+v", ev)
+	}
+}

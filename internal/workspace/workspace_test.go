@@ -446,3 +446,73 @@ func TestExtraROPathsForCommand(t *testing.T) {
 		t.Fatalf("expected /usr/bin omitted from extra RO paths, got %v", sysRO)
 	}
 }
+
+func TestExtraROPathsForCommandResolvesSymlinkChain(t *testing.T) {
+	tmp := t.TempDir()
+	realDir := filepath.Join(tmp, "pkg", "releases", "1.0", "bin")
+	_ = os.MkdirAll(realDir, 0o755)
+	realBin := filepath.Join(realDir, "tool")
+	_ = os.WriteFile(realBin, []byte("#!/bin/sh\necho SYMLINK_OK\n"), 0o755)
+
+	currentDir := filepath.Join(tmp, "pkg", "current")
+	_ = os.Symlink(filepath.Join(tmp, "pkg", "releases", "1.0"), currentDir)
+
+	binDir := filepath.Join(tmp, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	shim := filepath.Join(binDir, "tool")
+	_ = os.Symlink(filepath.Join(currentDir, "bin", "tool"), shim)
+
+	ro := ExtraROPathsForCommand([]string{shim})
+	if !slices.Contains(ro, binDir) || !slices.Contains(ro, realDir) || !slices.Contains(ro, filepath.Join(currentDir, "bin")) {
+		t.Fatalf("expected symlink dir, intermediate link dir, and resolved dir in ExtraROPathsForCommand, got %v", ro)
+	}
+
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bwrap not available")
+	}
+	workDir := filepath.Join(tmp, "work")
+	scratchDir := filepath.Join(tmp, "scratch")
+	_ = os.MkdirAll(workDir, 0o755)
+	_ = os.MkdirAll(filepath.Join(scratchDir, "home"), 0o700)
+	res, err := RunInSandbox(context.Background(), SandboxSpec{
+		Backend:        "bwrap",
+		NetworkPolicy:  "deny",
+		WorkDir:        workDir,
+		ScratchDir:     scratchDir,
+		ExtraROPaths:   ro,
+		TimeoutSeconds: 10,
+	}, []string{shim}, nil)
+	if err != nil || strings.TrimSpace(string(res.Stdout)) != "SYMLINK_OK" {
+		t.Fatalf("expected symlinked command to execute in bwrap, got err=%v stdout=%q stderr=%q", err, string(res.Stdout), res.Stderr)
+	}
+}
+
+func TestResolveContainerBinarySkipsBrokenShim(t *testing.T) {
+	fakeDir := t.TempDir()
+	brokenDocker := filepath.Join(fakeDir, "docker")
+	_ = os.WriteFile(brokenDocker, []byte("#!/bin/sh\nexit 127\n"), 0o755)
+
+	origPath := os.Getenv("PATH")
+	t.Setenv("PATH", fakeDir+":"+origPath)
+	resolved, err := ResolveContainerBinary("docker")
+	if _, statErr := os.Stat("/usr/bin/docker"); statErr == nil {
+		if err != nil || resolved != "/usr/bin/docker" {
+			t.Fatalf("expected ResolveContainerBinary to skip broken shim and find /usr/bin/docker, got %q err=%v", resolved, err)
+		}
+	}
+}
+
+func TestWriteTextCandidateChecksEntireEditScopeBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "src"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ws := SandboxWorkspace{WorkDir: dir}
+	err := ws.WriteTextCandidate(map[string]string{"src/allowed.txt": "test", "outside.txt": "denied"}, []string{"src"}, policy.DefaultProtectedPaths)
+	if err == nil {
+		t.Fatal("accepted a file outside the effective write paths")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "src", "allowed.txt")); !os.IsNotExist(err) {
+		t.Fatalf("partial edit was written: %v", err)
+	}
+}

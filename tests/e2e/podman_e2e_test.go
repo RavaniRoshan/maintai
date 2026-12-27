@@ -16,17 +16,15 @@ import (
 
 	"github.com/RavaniRoshan/maintai/internal/core"
 	"github.com/RavaniRoshan/maintai/internal/runtime"
+	"github.com/RavaniRoshan/maintai/internal/workspace"
 )
 
-func TestPodmanFullMaintenanceCycleV3AndContainerizedCLI(t *testing.T) {
-	if _, err := exec.LookPath("podman"); err != nil {
-		t.Skip("podman unavailable")
-	}
+func TestContainerFullMaintenanceCycleV3AndCLI(t *testing.T) {
 	ctx := context.Background()
 	root := repoRoot(t)
 	tmp := t.TempDir()
 
-	// 1. Compile static maintainer CLI, offline Adapter v1 worker, and offline counterfactual Go-JSON check binary.
+	// Compile static maintainer binary, Adapter v1 worker, and counterfactual check binary once for both runtimes.
 	maintBin := filepath.Join(tmp, "maintainer")
 	buildMaint := exec.CommandContext(ctx, "go", "build", "-o", maintBin, "./cmd/maintainer")
 	buildMaint.Dir = root
@@ -55,7 +53,7 @@ func emit(tid, rid string, seq int, typ string, data any) {
 func main() {
 	for _, a := range os.Args[1:] {
 		if a == "--probe" {
-			fmt.Println(` + "`" + `{"protocolVersion":1,"engine":"podman-worker","supportedModes":["implement"],"supportsCancellation":true,"supportsMetering":true}` + "`" + `)
+			fmt.Println(` + "`" + `{"protocolVersion":1,"engine":"container-worker","supportedModes":["implement"],"supportsCancellation":true,"supportsMetering":true}` + "`" + `)
 			return
 		}
 	}
@@ -64,12 +62,12 @@ func main() {
 	_ = json.Unmarshal(raw, &req)
 	tid, _ := req["taskId"].(string)
 	rid, _ := req["runId"].(string)
-	emit(tid, rid, 1, "progress", map[string]any{"message": "patching src/orders/calc.txt inside podman"})
+	emit(tid, rid, 1, "progress", map[string]any{"message": "patching src/orders/calc.txt inside container"})
 	data, _ := os.ReadFile("/work/src/orders/calc.txt")
 	_ = os.WriteFile("/work/src/orders/calc.txt", []byte(strings.ReplaceAll(string(data), "BUG", "FIXED")), 0o644)
 	_ = os.WriteFile("/work/tests/orders/test_regression.txt", []byte("REGRESSION_WITNESS\n"), 0o644)
 	emit(tid, rid, 2, "usage", map[string]any{"inputTokens": 200, "outputTokens": 50, "costMicrosUSD": 100})
-	emit(tid, rid, 3, "result", map[string]any{"outcome": "proposed", "summary": "Fixed calc inside rootless Podman"})
+	emit(tid, rid, 3, "result", map[string]any{"outcome": "proposed", "summary": "Fixed calc inside isolated container"})
 }
 `
 	if err := os.WriteFile(workerSrc, []byte(workerCode), 0o644); err != nil {
@@ -136,8 +134,7 @@ func main() {
 		t.Fatalf("compile check: %v\n%s", err, out)
 	}
 
-	// 2. Pack scratch rootfs tar cleanly and import offline into Podman.
-	tarPath := filepath.Join(tmp, "maintai-podman-e2e.tar")
+	tarPath := filepath.Join(tmp, "maintai-container-e2e.tar")
 	tf, err := os.Create(tarPath)
 	if err != nil {
 		t.Fatalf("create tar: %v", err)
@@ -160,39 +157,52 @@ func main() {
 	_ = tw.Close()
 	_ = tf.Close()
 
-	imageTag := fmt.Sprintf("localhost/maintai-e2e:%d", time.Now().UnixNano())
-	if out, err := exec.CommandContext(ctx, "podman", "import", tarPath, imageTag).CombinedOutput(); err != nil {
-		t.Skipf("rootless podman import unavailable (%v): %s", err, out)
-	}
-	defer func() {
-		_ = exec.Command("podman", "rmi", "-f", imageTag).Run()
-	}()
+	for _, backend := range []string{"podman", "docker"} {
+		backend := backend
+		t.Run(backend, func(t *testing.T) {
+			rtBin, err := workspace.ResolveContainerBinary(backend)
+			if err != nil {
+				t.Skipf("%s unavailable: %v", backend, err)
+			}
+			// Verify daemon is actually responsive before running image import.
+			if out, err := exec.CommandContext(ctx, rtBin, "info").CombinedOutput(); err != nil {
+				t.Skipf("%s daemon unresponsive: %v (%s)", backend, err, strings.TrimSpace(string(out)))
+			}
 
-	// 3. Verify compiled `maintainer` executes inside rootless Podman with --network=none --cap-drop=ALL --read-only.
-	out, err := exec.CommandContext(ctx, "podman", "run", "--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--read-only", "--network=none", imageTag, "/usr/local/bin/maintainer", "--version", "--json").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), `"goVersion"`) {
-		t.Fatalf("containerized maintainer --version failed: %v\n%s", err, out)
-	}
+			imageTag := fmt.Sprintf("localhost/maintai-%s-e2e:%d", backend, time.Now().UnixNano())
+			if out, err := exec.CommandContext(ctx, rtBin, "import", tarPath, imageTag).CombinedOutput(); err != nil {
+				t.Fatalf("%s import failed: %v\n%s", backend, err, out)
+			}
+			defer func() {
+				_ = exec.Command(rtBin, "rmi", "-f", imageTag).Run()
+			}()
 
-	// 4. Run full Maintainer Init -> Apply -> Solve -> B/B+T/B+P+T Counterfactual V3 Verification using Podman backend.
-	repoDir := filepath.Join(tmp, "podman-repo")
-	_ = os.MkdirAll(filepath.Join(repoDir, "src", "orders"), 0o755)
-	_ = os.MkdirAll(filepath.Join(repoDir, "tests", "orders"), 0o755)
-	_ = os.WriteFile(filepath.Join(repoDir, "src", "orders", "calc.txt"), []byte("BUG\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(repoDir, "tests", "orders", "test_base.txt"), []byte("BASE_OK\n"), 0o644)
-	_ = os.MkdirAll(filepath.Join(repoDir, ".maintainer"), 0o755)
-	manifest := `apiVersion: maintainer/v1
+			// Verify compiled `maintainer` executes inside hardened container (`--read-only --network=none --cap-drop=ALL`).
+			out, err := exec.CommandContext(ctx, rtBin, "run", "--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+				"--read-only", "--network=none", imageTag, "/usr/local/bin/maintainer", "--version", "--json").CombinedOutput()
+			if err != nil || !strings.Contains(string(out), `"goVersion"`) {
+				t.Fatalf("containerized %s maintainer --version failed: %v\n%s", backend, err, out)
+			}
+
+			// Full Maintainer Init -> Apply -> Solve -> B/B+T/B+P+T Counterfactual V3 Workflow inside backend.
+			subTmp := t.TempDir()
+			repoDir := filepath.Join(subTmp, "repo")
+			_ = os.MkdirAll(filepath.Join(repoDir, "src", "orders"), 0o755)
+			_ = os.MkdirAll(filepath.Join(repoDir, "tests", "orders"), 0o755)
+			_ = os.WriteFile(filepath.Join(repoDir, "src", "orders", "calc.txt"), []byte("BUG\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(repoDir, "tests", "orders", "test_base.txt"), []byte("BASE_OK\n"), 0o644)
+			_ = os.MkdirAll(filepath.Join(repoDir, ".maintainer"), 0o755)
+			manifest := `apiVersion: maintainer/v1
 kind: Maintainer
 metadata:
-  name: podman-calc
+  name: container-calc
 spec:
   mode: oneshot
   source: local
   agents:
-    - name: podman-calc
-      engine: podman-worker
-      instructions: Fix calc inside Podman container.
+    - name: container-calc
+      engine: container-worker
+      instructions: Fix calc inside container.
       writePaths: [src/orders, tests/orders]
       triggers: [manual]
       authorization: trusted
@@ -209,24 +219,23 @@ spec:
     observations: scoped
     skills: approved
 `
-	_ = os.WriteFile(filepath.Join(repoDir, ".maintainer", "maintainer.yaml"), []byte(manifest), 0o644)
-	for _, args := range [][]string{{"init", "-b", "main"}, {"add", "."}, {"commit", "-m", "base"}} {
-		cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@e")
-		if gOut, gErr := cmd.CombinedOutput(); gErr != nil {
-			t.Fatalf("git %v: %v\n%s", args, gErr, gOut)
-		}
-	}
+			_ = os.WriteFile(filepath.Join(repoDir, ".maintainer", "maintainer.yaml"), []byte(manifest), 0o644)
+			for _, args := range [][]string{{"init", "-b", "main"}, {"add", "."}, {"commit", "-m", "base"}} {
+				cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
+				cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@e")
+				if gOut, gErr := cmd.CombinedOutput(); gErr != nil {
+					t.Fatalf("git %v: %v\n%s", args, gErr, gOut)
+				}
+			}
 
-	homeDir := filepath.Join(tmp, "maint-home")
-	_ = os.MkdirAll(homeDir, 0o700)
-	// Use in-container binary paths (`/bin/worker` and `/bin/check`) so BOTH Probe and Execute run inside rootless Podman.
-	instYAML := `version: 1
+			homeDir := filepath.Join(subTmp, "maint-home")
+			_ = os.MkdirAll(homeDir, 0o700)
+			instYAML := `version: 1
 engines:
-  podman-worker:
+  container-worker:
     adapterType: executable
     command: ["/bin/worker"]
-    sandbox: podman
+    sandbox: ` + backend + `
     image: "` + imageTag + `"
     networkPolicy: deny
     modelDestination: local-only
@@ -242,31 +251,33 @@ allowedWritePaths:
 trustedActors:
   - "local:shiva"
 `
-	_ = os.WriteFile(filepath.Join(homeDir, "installation.yaml"), []byte(instYAML), 0o600)
+			_ = os.WriteFile(filepath.Join(homeDir, "installation.yaml"), []byte(instYAML), 0o600)
 
-	svc, err := runtime.NewService(ctx, homeDir, nil)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	defer svc.Close()
+			svc, err := runtime.NewService(ctx, homeDir, nil)
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+			defer svc.Close()
 
-	if _, err := svc.Apply(ctx, repoDir, ""); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-	res, err := svc.Solve(ctx, runtime.SolveInput{
-		RepoRoot:  repoDir,
-		Actor:     "local:shiva",
-		LocalText: "Fix calc BUG with regression witness in Podman",
-	})
-	if err != nil {
-		t.Fatalf("Solve inside Podman failed: %v", err)
-	}
-	if res.Evidence.Grade != core.GradeV3 || res.Evidence.Disposition != core.DispositionReady || !strings.Contains(res.Evidence.EnvironmentRef, "podman") {
-		t.Fatalf("expected V3 ready via podman, got %+v", res.Evidence)
-	}
-	evBytes, _ := os.ReadFile(res.Bundle.EvidencePath)
-	var decoded core.VerificationEvidence
-	if err := json.Unmarshal(evBytes, &decoded); err != nil || decoded.BaseWitness != core.BaseExpectedFailure || decoded.CandidateWitness != core.CandidatePass {
-		t.Fatalf("unexpected exported Podman evidence JSON: %s (%v)", evBytes, err)
+			if _, err := svc.Apply(ctx, repoDir, ""); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			res, err := svc.Solve(ctx, runtime.SolveInput{
+				RepoRoot:  repoDir,
+				Actor:     "local:shiva",
+				LocalText: "Fix calc BUG with regression witness",
+			})
+			if err != nil {
+				t.Fatalf("Solve inside %s failed: %v", backend, err)
+			}
+			if res.Evidence.Grade != core.GradeV3 || res.Evidence.Disposition != core.DispositionReady || !strings.Contains(res.Evidence.EnvironmentRef, backend) {
+				t.Fatalf("expected V3 ready via %s, got %+v", backend, res.Evidence)
+			}
+			evBytes, _ := os.ReadFile(res.Bundle.EvidencePath)
+			var decoded core.VerificationEvidence
+			if err := json.Unmarshal(evBytes, &decoded); err != nil || decoded.BaseWitness != core.BaseExpectedFailure || decoded.CandidateWitness != core.CandidatePass {
+				t.Fatalf("unexpected exported %s evidence JSON: %s (%v)", backend, evBytes, err)
+			}
+		})
 	}
 }

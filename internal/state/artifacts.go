@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,4 +78,35 @@ func validateSegment(seg string) error {
 		return core.InvalidInput("invalid_artifact_path", fmt.Sprintf("unsafe artifact path segment %q", seg))
 	}
 	return nil
+}
+
+// ReadBytes returns a task-owned artifact after checking its stored digest and bound.
+func (a *ArtifactStore) ReadBytes(ctx context.Context, taskID, artifactID string, maxBytes int64) ([]byte, error) {
+	var rel, digest string
+	var size int64
+	if err := a.store.db.QueryRowContext(ctx, `SELECT rel_path,sha256,size_bytes FROM artifacts WHERE task_id=? AND artifact_id=?`, taskID, artifactID).Scan(&rel, &digest, &size); err != nil {
+		return nil, err
+	}
+	if size < 0 || size > maxBytes {
+		return nil, core.ResourceLimit("artifact_size_limit", "artifact exceeds the authorized read limit")
+	}
+	root, err := os.OpenRoot(a.rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	if int64(len(data)) != size || hex.EncodeToString(sum[:]) != digest {
+		return nil, core.Blocked("artifact_integrity_failed", "artifact no longer matches its recorded digest")
+	}
+	return data, nil
 }

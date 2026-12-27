@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/RavaniRoshan/maintai/internal/core"
@@ -38,10 +39,20 @@ func BuildCodexExecArgv(bin string, req core.AdapterRequest, binding policy.Engi
 		"--ephemeral",
 		"--ignore-user-config",
 		"--ignore-rules",
+		"--skip-git-repo-check",
+		"-c", `approval_policy="never"`,
 		"--sandbox", sandboxMode,
 	}
 	if binding.ModelDestination == "local-only" || binding.ModelDestination == "private-lan" {
 		args = append(args, "--oss")
+		provider := binding.LocalProvider
+		if provider == "" {
+			provider = "ollama"
+		}
+		args = append(args, "--local-provider", provider)
+	}
+	if binding.Model != "" {
+		args = append(args, "-m", binding.Model)
 	}
 	args = append(args, "-")
 	return args
@@ -84,6 +95,11 @@ func (c *CodexAdapter) Execute(ctx context.Context, binding policy.EngineBinding
 	bin := "codex"
 	if len(binding.Command) > 0 && binding.Command[0] != "" {
 		bin = binding.Command[0]
+	}
+	if (binding.Sandbox == "" || binding.Sandbox == "bwrap") && !filepath.IsAbs(bin) {
+		if resolved, lookErr := exec.LookPath(bin); lookErr == nil {
+			bin = resolved
+		}
 	}
 	argv := BuildCodexExecArgv(bin, req, binding)
 	prompt := fmt.Sprintf("Task %s (%s)\nAllowed writePaths: %s\nObjective:\n%s\n",
@@ -173,10 +189,25 @@ func NormalizeCodexJSONL(taskID, runID string, raw []byte) ([]core.AdapterEvent,
 		switch typ {
 		case "item.completed":
 			if item, ok := obj["item"].(map[string]any); ok {
-				if text, ok := item["text"].(string); ok && strings.TrimSpace(text) != "" {
-					lastSummary = strings.TrimSpace(text)
+				itemType, _ := item["type"].(string)
+				text, _ := item["text"].(string)
+				msg, _ := item["message"].(string)
+				if text == "" {
+					text = msg
+				}
+				if text == "" {
+					if cmd, ok := item["command"].(string); ok && cmd != "" {
+						text = "command: " + cmd
+					}
+				}
+				text = strings.TrimSpace(text)
+				if text != "" {
+					// Preserve summary for substantive agent output rather than non-fatal metadata warnings.
+					if itemType != "error" {
+						lastSummary = text
+					}
 					seq++
-					data, _ := json.Marshal(core.ProgressData{Message: truncate(lastSummary, 4000)})
+					data, _ := json.Marshal(core.ProgressData{Message: truncate(core.Redact(text), 4000)})
 					events = append(events, core.AdapterEvent{
 						Version: 1, TaskID: taskID, RunID: runID, Sequence: seq, Type: "progress", Data: data,
 					})
@@ -192,6 +223,11 @@ func NormalizeCodexJSONL(taskID, runID string, raw []byte) ([]core.AdapterEvent,
 			}
 		case "error", "turn.failed":
 			msg, _ := obj["message"].(string)
+			if msg == "" {
+				if errObj, ok := obj["error"].(map[string]any); ok {
+					msg, _ = errObj["message"].(string)
+				}
+			}
 			if msg == "" {
 				msg = "codex turn failed"
 			}

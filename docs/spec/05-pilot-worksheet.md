@@ -19,6 +19,12 @@ Compute effort for each arm as total active human minutes across all eligible at
 
 **Run order** is 1 or 2 within each pair. **Init** is warm initialization time in seconds. **Setup**, **investigation**, **supervision**, **review** and **elapsed** use minutes. Leave unknown costs marked unknown. Record the exact revision, model and issue once per matched pair. The two runs share those inputs.
 
+Optional routing qualification is a separate cohort. Keep the baseline pair on
+the same engine and model. For routed runs, record the policy digest, each attempted
+route, its reason, cumulative cost and resource usage, verification result and
+human intervention time. Compare results by verified outcome and preserve
+unresolved cases in the denominator.
+
 ## Summary
 
 | Measure | Direct | Maintainer | Decision |

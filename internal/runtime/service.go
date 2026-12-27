@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,13 +54,15 @@ func (s *Service) SetGitHubClients(gh sources.GitHubSourceClient, pr delivery.Re
 
 // SolveInput defines parameters for `maintainer solve`.
 type SolveInput struct {
-	RepoRoot   string
-	AgentName  string
-	Actor      string
-	FilePath   string
-	LocalText  string
-	BareTarget string
-	OutputDir  string
+	Model        string
+	NoEscalation bool
+	RepoRoot     string
+	AgentName    string
+	Actor        string
+	FilePath     string
+	LocalText    string
+	BareTarget   string
+	OutputDir    string
 }
 
 // SolveResult returns the persisted task, verification evidence, and exported local bundle.
@@ -97,8 +100,10 @@ type StatusResult struct {
 
 // LogsResult returns redacted task audit history and checkpoint details.
 type LogsResult struct {
-	Task  state.TaskRecord    `json:"task"`
-	Audit []state.AuditRecord `json:"audit"`
+	Routing   []RoutingAttemptSummary `json:"routing,omitempty"`
+	Decisions []state.TaskEventRecord `json:"routingDecisions,omitempty"`
+	Task      state.TaskRecord        `json:"task"`
+	Audit     []state.AuditRecord     `json:"audit"`
 }
 
 var digitsOnlyRe = regexp.MustCompile(`^[0-9]+$`)
@@ -483,7 +488,7 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		return SolveResult{}, err
 	}
 
-	if !created {
+	if !created && (task.State == core.TaskTerminal || task.State == core.TaskInReview || inst.Routing == nil && task.SourceKind != "github") {
 		if prevEv, err := s.store.LatestEvidence(ctx, task.TaskID); err == nil && prevEv.Valid && prevEv.Disposition != core.DispositionBlocked {
 			var parsedEv core.VerificationEvidence
 			_ = json.Unmarshal([]byte(prevEv.EvidenceJSON), &parsedEv)
@@ -495,7 +500,7 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 	_ = json.Unmarshal([]byte(task.CheckpointJSON), &chk)
 	chk.EngineHistory = append(chk.EngineHistory, eff.Agent.Engine)
 
-	res, err := s.executeTaskPipeline(ctx, pipelineInput{
+	res, err := s.executeMaintenance(ctx, pipelineInput{
 		RepoReport:   rep,
 		Task:         task,
 		Effective:    eff,
@@ -507,15 +512,16 @@ func (s *Service) Solve(ctx context.Context, in SolveInput) (SolveResult, error)
 		Objective:    task.ObjectiveSnapshot,
 		Checkpoint:   chk,
 		OutputDir:    in.OutputDir,
-	})
+	}, routingOverride{Model: in.Model, NoEscalation: in.NoEscalation})
 	if err != nil {
-		return SolveResult{}, err
+		return res, err
 	}
 	res.Reused = !created
 	return res, nil
 }
 
 type pipelineInput struct {
+	Route        *routedRun
 	RepoReport   inventory.DiscoveryReport
 	Task         state.TaskRecord
 	Effective    policy.EffectivePolicy
@@ -544,17 +550,21 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 		return SolveResult{}, core.AuthDenied("grant_inactive", fmt.Sprintf("grant %s is %s", grant.GrantID, grant.Validity))
 	}
 
-	adapter, err := s.selectAdapter(eff.Engine)
-	if err != nil {
-		return SolveResult{}, err
+	var adapter engines.Adapter
+	if in.Route == nil {
+		adapter, err = s.selectAdapter(eff.Engine)
+		if err != nil {
+			return SolveResult{}, err
+		}
+		if _, err := adapter.Probe(ctx, eff.Engine); err != nil {
+			return SolveResult{}, err
+		}
+		if err := CheckModelEndpoint(ctx, eff.Engine); err != nil {
+			_ = s.store.UpdateTaskState(ctx, task.TaskID, task.Version, core.TaskPaused, `{"step":"paused","reason":"model_endpoint_unavailable"}`)
+			return SolveResult{}, err
+		}
 	}
-	if _, err := adapter.Probe(ctx, eff.Engine); err != nil {
-		return SolveResult{}, err
-	}
-	if err := CheckModelEndpoint(ctx, eff.Engine); err != nil {
-		_ = s.store.UpdateTaskState(ctx, task.TaskID, task.Version, core.TaskPaused, `{"step":"paused","reason":"model_endpoint_unavailable"}`)
-		return SolveResult{}, err
-	}
+
 	objectiveText, ctxRefs, component, modelDest, err := s.prepareKnowledgeAndVerifySkills(ctx, rep, eff, in.Actor, task.CanonicalKey, in.Objective)
 	if err != nil {
 		_ = s.store.UpdateTaskState(ctx, task.TaskID, task.Version, core.TaskPaused, `{"step":"paused","reason":"skill_trust_failed"}`)
@@ -576,16 +586,19 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 		_ = s.store.ReleasePathLocks(context.Background(), task.TaskID)
 	}()
 
-	if err := s.store.ReserveBudget(ctx, "res_"+runID, task.TaskID, runID, eff.Limits.TaskSeconds, eff.Limits.TaskSeconds, inst.MaxCostMicrosUSD); err != nil {
-		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"budget_exhausted"}`)
-		return SolveResult{}, err
-	}
 	reservationSettled := false
-	defer func() {
-		if !reservationSettled {
-			_ = s.store.ReleaseReservation(context.Background(), task.TaskID, runID)
+	if in.Route == nil {
+		if err := s.store.ReserveBudget(ctx, "res_"+runID, task.TaskID, runID, eff.Limits.TaskSeconds, eff.Limits.TaskSeconds, inst.MaxCostMicrosUSD); err != nil {
+			_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, err.Error(), core.TaskBlocked, `{"step":"blocked","reason":"budget_exhausted"}`)
+			return SolveResult{}, err
 		}
-	}()
+		defer func() {
+			if !reservationSettled {
+				_ = s.store.ReleaseReservation(context.Background(), task.TaskID, runID)
+			}
+		}()
+
+	}
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	s.registerRunCancel(runID, cancelRun)
@@ -620,7 +633,27 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 	}
 
 	started := s.clock.Now()
-	adapterRes, execErr := adapter.Execute(runCtx, eff.Engine, ws, req)
+	var adapterRes engines.AdapterResult
+	var execErr error
+	if in.Route == nil && chk.ReviewSignal != "" && chk.PatchArtifactRef != "" && chk.BaseRev == task.BaseRev {
+		patch, err := s.store.Artifacts().ReadBytes(runCtx, task.TaskID, chk.PatchArtifactRef, 1<<20)
+		if err == nil {
+			err = ws.ApplyPatch(runCtx, string(patch))
+		}
+		if err == nil {
+			_, err = workspace.CollectDiff(runCtx, ws, eff.WritePaths, eff.ProtectedPaths)
+		}
+		if err != nil {
+			data, _ := json.Marshal(chk)
+			_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, "review candidate could not be restored", core.TaskBlocked, string(data))
+			return SolveResult{}, err
+		}
+	}
+	if in.Route == nil {
+		adapterRes, execErr = adapter.Execute(runCtx, eff.Engine, ws, req)
+	} else {
+		adapterRes, execErr = s.executeRouted(runCtx, in, ws, lease, req, grant)
+	}
 	elapsedSec := max(1, int(s.clock.Now().Sub(started).Seconds()))
 
 	var inTok, outTok int
@@ -630,17 +663,29 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 		outTok = adapterRes.Usage.OutputTokens
 		cost = adapterRes.Usage.CostMicrosUSD
 	}
-	_ = s.store.SettleReservation(ctx, task.TaskID, runID, elapsedSec, inTok, outTok, cost)
-	reservationSettled = true
+	if in.Route == nil {
+		_ = s.store.SettleReservation(ctx, task.TaskID, runID, elapsedSec, inTok, outTok, cost)
+		reservationSettled = true
+	}
 
 	if execErr != nil {
-		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeError, execErr.Error(), core.TaskBlocked, `{"step":"blocked","reason":"adapter_exec_failed"}`)
+		if in.Route != nil {
+			if outcome := routingFailure(execErr); outcome != "" {
+				_ = s.store.RecordInferenceOutcome(context.WithoutCancel(ctx), runID, outcome)
+			}
+		}
+		chk.Step, chk.Reason = "blocked", "adapter_exec_failed"
+		chkBytes, _ := json.Marshal(chk)
+		_ = s.store.FinishExecution(context.WithoutCancel(ctx), runID, lease.FencingToken, core.OutcomeError, execErr.Error(), core.TaskBlocked, string(chkBytes))
 		_ = s.store.AppendAudit(ctx, state.AuditRecord{
 			AuditID: "aud_" + uuid.NewString()[:10], Actor: in.Actor, Action: in.ActionLabel, Target: task.TaskID, Result: "blocked", Message: execErr.Error(),
 		})
 		return SolveResult{}, execErr
 	}
 
+	if in.Route != nil {
+		modelDest = routeObservationDestination(in.Route.Decision)
+	}
 	if s.knowledge != nil && rep.CandidateManifest.Spec.Memory.Observations != "off" && strings.TrimSpace(adapterRes.Summary) != "" {
 		_, _ = s.knowledge.RecordObservation(ctx, knowledge.ObservationInput{
 			RepoID:    rep.RepoID,
@@ -683,6 +728,15 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 		return SolveResult{}, err
 	}
 	ev = core.RedactEvidence(ev)
+	if in.Route != nil {
+		outcome := routeEvidenceOutcome(ev)
+		if outcome == "" {
+			outcome = string(ev.Disposition)
+		}
+		if err := s.store.RecordInferenceOutcome(ctx, runID, outcome); err != nil {
+			return SolveResult{}, err
+		}
+	}
 
 	evID := "ev_" + uuid.NewString()[:10]
 	evBytes, _ := json.Marshal(ev)
@@ -693,7 +747,7 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 	})
 	_, _ = s.store.AppendTaskEvent(ctx, task.TaskID, rep.RepoID, runID, "evidence.graded", fmt.Sprintf(`{"grade":%q,"disposition":%q}`, ev.Grade, ev.Disposition))
 
-	if latestGrant, gErr := s.store.GetGrant(ctx, task.GrantID); gErr != nil || latestGrant.Validity != core.GrantActive {
+	if latestGrant, gErr := s.store.GetGrant(ctx, task.GrantID); gErr != nil || latestGrant.Validity != core.GrantActive || !latestGrant.ExpiresAt.After(s.clock.Now()) {
 		_ = s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeCancelled, "grant revoked prior to publication", core.TaskPaused, `{"step":"paused","reason":"grant_revoked"}`)
 		return SolveResult{}, core.AuthDenied("grant_revoked", "task grant was revoked prior to delivery")
 	}
@@ -706,6 +760,20 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 	chk.EvidenceID = evID
 	chk.Grade = ev.Grade
 	chk.Disposition = ev.Disposition
+	if in.Route != nil && ev.Disposition != core.DispositionReady && s.hasEscalation(in, routeEvidenceOutcome(ev)) {
+		if diffRes.Patch != "" {
+			if artifact, err := s.store.Artifacts().PutBytes(ctx, task.TaskID, "routing", runID+".diff", []byte(diffRes.Patch)); err == nil {
+				chk.PatchArtifactRef = artifact.ArtifactID
+				chk.PatchProvider = in.Route.Decision.Provider
+			}
+		}
+		chk.Step, chk.Reason = "blocked", routeEvidenceOutcome(ev)
+		chkBytes, _ := json.Marshal(chk)
+		if err := s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, chk.Reason, core.TaskBlocked, string(chkBytes)); err != nil {
+			return SolveResult{}, err
+		}
+		return SolveResult{RunID: runID, Evidence: ev}, core.Blocked(chk.Reason, "independent verification identified a configured escalation trigger")
+	}
 	if ev.Disposition == core.DispositionBlocked {
 		chk.Step = "blocked"
 		chk.Reason = strings.Join(ev.Gaps, "; ")
@@ -735,25 +803,25 @@ func (s *Service) executeTaskPipeline(ctx context.Context, in pipelineInput) (So
 
 	chk.Step = "exported"
 	chk.BundleDir = bundle.OutputDir
+	marker, prErr := s.publishCandidate(ctx, in, ws, lease, ev, adapterRes.Summary, diffRes.Patch, &chk)
+	if prErr != nil {
+		chk.Step, chk.Reason = "blocked", "remote_publication_incomplete"
+		chkBytes, _ := json.Marshal(chk)
+		if err := s.store.FinishExecution(context.WithoutCancel(ctx), runID, lease.FencingToken, core.OutcomeError, prErr.Error(), core.TaskBlocked, string(chkBytes)); err != nil {
+			return SolveResult{RunID: runID, Evidence: ev, Bundle: bundle}, errors.Join(prErr, err)
+		}
+		finalTask, _ := s.store.GetTask(context.WithoutCancel(ctx), task.TaskID)
+		return SolveResult{Task: finalTask, RunID: runID, Evidence: ev, Bundle: bundle}, prErr
+	}
 	chkBytes, _ := json.Marshal(chk)
-	if err := s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, adapterRes.Summary, core.TaskTerminal, string(chkBytes)); err != nil {
+	if marker != "" {
+		if err := s.store.FinishPublishedExecution(ctx, runID, lease.FencingToken, adapterRes.Summary, string(chkBytes), marker); err != nil {
+			return SolveResult{}, err
+		}
+	} else if err := s.store.FinishExecution(ctx, runID, lease.FencingToken, core.OutcomeSuccess, adapterRes.Summary, core.TaskTerminal, string(chkBytes)); err != nil {
 		return SolveResult{}, err
 	}
-	if _, prClient, slug := s.resolveGitHubConfig(ctx, rep.RepoRoot); prClient != nil && task.SourceKind == "github" && slug != "" && ev.Disposition != core.DispositionBlocked {
-		prRes, prErr := delivery.PublishGuardedPR(ctx, s.store, prClient, delivery.PublishPRInput{
-			Repo:          slug,
-			HeadBranch:    fmt.Sprintf("maintainer/%s/%s", eff.Agent.Name, task.TaskID),
-			BaseBranch:    "main",
-			Task:          task,
-			Evidence:      ev,
-			Title:         fmt.Sprintf("Maintainer fix (%s)", ev.Grade),
-			Body:          adapterRes.Summary,
-			ExpectedDraft: ev.Disposition == core.DispositionDraft,
-		})
-		if prErr == nil && prRes.PRNumber > 0 {
-			_ = s.store.UpdateTaskRemoteMarker(ctx, task.TaskID, fmt.Sprintf("pr#%d", prRes.PRNumber))
-		}
-	}
+
 	_ = s.store.AppendAudit(ctx, state.AuditRecord{
 		AuditID: "aud_" + uuid.NewString()[:10], Actor: in.Actor, Action: in.ActionLabel, Target: task.TaskID,
 		BeforeRef: task.BaseRev, AfterRef: ev.CandidateTree, Result: string(ev.Disposition),
@@ -825,7 +893,13 @@ func (s *Service) PrepareLocalSolve(ctx context.Context, in SolveInput) (state.T
 	if err != nil {
 		return state.TaskRecord{}, false, err
 	}
-	_ = created
+	if inst.Routing != nil {
+		if _, err := s.store.BindRoutingTask(ctx, task.TaskID, state.RoutingTask{PolicyDigest: inst.Routing.Digest, ModelPin: in.Model, NoEscalation: in.NoEscalation}); err != nil {
+			return state.TaskRecord{}, false, err
+		}
+	} else if in.Model != "" || in.NoEscalation {
+		return state.TaskRecord{}, false, core.InvalidInput("routing_unavailable", "model routing is not configured")
+	}
 	_, _ = s.store.AppendTaskEvent(ctx, task.TaskID, rep.RepoID, "", "task.authorized", `{"state":"authorized"}`)
 	return task, created, nil
 }
@@ -843,7 +917,15 @@ func (s *Service) Logs(ctx context.Context, taskID string) (LogsResult, error) {
 	if err != nil {
 		return LogsResult{}, err
 	}
-	return LogsResult{Task: t, Audit: audits}, nil
+	routing, err := s.RoutingHistory(ctx, taskID)
+	if err != nil {
+		return LogsResult{}, err
+	}
+	decisions, err := s.store.RoutingDecisions(ctx, taskID)
+	if err != nil {
+		return LogsResult{}, err
+	}
+	return LogsResult{Task: t, Audit: audits, Routing: routing, Decisions: decisions}, nil
 }
 
 func (s *Service) selectAdapter(binding policy.EngineBinding) (engines.Adapter, error) {
@@ -1042,21 +1124,30 @@ func (s *Service) resolveGitHubConfig(ctx context.Context, repoRoot string) (sou
 	return gh, pr, slug
 }
 
+var githubSlugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
+
 func parseGitHubSlug(remote string) string {
-	remote = strings.TrimSuffix(strings.TrimSpace(remote), ".git")
+	remote = strings.TrimSpace(remote)
+	var slug string
 	switch {
-	case strings.Contains(remote, "github.com/"):
-		parts := strings.SplitN(remote, "github.com/", 2)
-		if segs := strings.Split(parts[1], "/"); len(segs) >= 2 {
-			return segs[0] + "/" + segs[1]
+	case strings.HasPrefix(remote, "git@github.com:"):
+		slug = strings.TrimPrefix(remote, "git@github.com:")
+	case strings.HasPrefix(remote, "github.com:"):
+		slug = strings.TrimPrefix(remote, "github.com:")
+	default:
+		u, err := url.Parse(remote)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "ssh") ||
+			!strings.EqualFold(u.Host, "github.com") || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" {
+			return ""
 		}
-	case strings.Contains(remote, "github.com:"):
-		parts := strings.SplitN(remote, "github.com:", 2)
-		if segs := strings.Split(parts[1], "/"); len(segs) >= 2 {
-			return segs[0] + "/" + segs[1]
-		}
+		slug = strings.TrimPrefix(u.Path, "/")
 	}
-	return ""
+	slug = strings.TrimSuffix(slug, ".git")
+	_, name, _ := strings.Cut(slug, "/")
+	if !githubSlugPattern.MatchString(slug) || name == "." || name == ".." {
+		return ""
+	}
+	return slug
 }
 
 // PollGitHubOnce executes one bounded conditional GitHub event poll for repoRoot (B12).

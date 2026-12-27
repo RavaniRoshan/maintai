@@ -13,6 +13,21 @@ Tracked against `docs/spec/03-roadmap-and-backlog.md` and `docs/spec/04-acceptan
 - [x] **B18 · Acceptance & Docs:** Consistent `VACUUM INTO` backup & paused restore (`T23`), `T01–T24` automated acceptance suite (`tests/e2e/acceptance_t01_t24_test.go`), `docs/OPERATING-GUIDE.md`, ADRs `0003` & `0004`.
 - [x] **Runtime Wiring, Podman & §34 Release Blockers:** Wired `VerifySkillTrust` / `.maintainer/knowledge/` / scoped observations into `executeTaskPipeline` (`ReleaseReservation` on pre-flight abort); wired `Apply` `scheduleUTC` registration, `DaemonServer` background tick loop, `Solve <issueNum>`, and `HTTPGitHubPRClient`; fixed rootless `podman` (`--userns=keep-id`, `/sandbox-home` bind mount) with `TestPodmanRootlessSandboxOffline`; added candidate diff case-collision guard, `401`/`403` token denial (`ExitAuthDenied`), `tests/e2e/release_blockers_test.go`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `Containerfile`, `.github/workflows/ci.yml`, `make build-arm64`, and `--version`.
 
+- [x] **Container & Live Local Model Qualification:** Built `Containerfile` in `Docker Desktop 29.9.3`, passed hardened `--cap-drop=ALL --read-only --network=none` containerized CLI + `TestContainerFullMaintenanceCycleV3AndCLI/{podman,docker}`, pulled `qwen2.5-coder:3b` in `ollama 0.31.1`, fixed `ExtraROPathsForCommand` symlink chains + `CodexAdapter` `approval_policy="never"` / JSONL warnings + blocked witness `Gaps` diagnostics, and verified both `TestLiveOllamaAdapterV1OrdersPyV3AndHeldOutOracle` (unassisted V3 + held-out B01 oracle) and `TestLiveCodexCLIWithOllamaInBwrap`.
+
 ## Remaining External / Hardware Qualification (Outside Local Automated Fixtures)
 - [ ] Run paired 25-case real-world pilot (`docs/spec/05-pilot-worksheet.md`) against consenting external repositories and authorized live models.
-- [ ] Execute `bin/maintainer-linux-arm64` and loaded container images (`Containerfile`) on physical `linux/arm64` hardware, and run live `codex exec` / local LLM inference once model weights are pulled to `ollama`.
+- [ ] Execute `bin/maintainer-linux-arm64` and loaded container images (`Containerfile`) on physical `linux/arm64` hardware, and qualify an authorized hosted/tool-calling Codex model (`7B+` OSS or API) beyond `qwen2.5-coder:3b`.
+
+## Adaptive Model Routing and Escalation
+
+- [x] Specify R25–R29 and validate the routing schema and all six example scenarios.
+- [x] **B19 implementation:** Load the optional registry, enforce compatible-provider endpoints, and run an explicit preloaded Ollama probe.
+- [x] **B20 implementation:** Digest routing plans, preview profiles and transfer classes, and enforce pins, scope and destination at dispatch.
+- [x] **B21 implementation:** Make reservations transactional, preserve uncertain exposure across restart, and record redacted route and usage history.
+- [x] **B22 implementation:** Exercise typed fallback, approval, restart, checkpoint reuse and independent V3 verification with synthetic providers.
+- [x] **B23/B24 increments:** Add temporal cost buckets, health and probe output, repository performance cohorts and opt-in within-profile cost ranking.
+- [ ] **B19–B22 qualification:** Local unassisted `orders-py` V3 (`examples/adapters/ollama-worker.py`) and guided routed proxy (`TestLiveRoutedOllamaProxyRepair`) now pass on live Ollama `qwen2.5-coder:3b`; a hosted repair probe (`MAINTAINER_TEST_HOSTED=1`) and full T25–T39 matrix remain open pending credentials.
+- [x] Route an exact-head allowlisted CI failure into a V3 revision of the same fixture PR.
+- [ ] **B23:** Qualify additional engine/provider mappings, GPU-aware admission, richer selectors and reconciliation against verified provider usage receipts.
+- [ ] **B24:** Add review-time and regression measurements and evaluate multi-agent and fleet optimization after collecting scoped pilot data.

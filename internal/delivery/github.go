@@ -32,6 +32,7 @@ type PublishPRInput struct {
 	Title         string
 	Body          string
 	ExpectedDraft bool
+	Authorize     func(context.Context) error
 }
 
 // PublishPRResult records the reconciled or created PR number and outbox state.
@@ -94,11 +95,18 @@ func PublishGuardedPR(ctx context.Context, st *state.Store, client RemotePRClien
 	}
 
 	// Only attempt creation if prior intent wasn't left in uncertain state.
-	if ob.Status == "uncertain" {
+	if ob.Status == "uncertain" || ob.Status == "in-flight" {
 		return PublishPRResult{}, core.Uncertain("pr_state_uncertain", "prior PR creation outcome was uncertain and no matching PR was found yet")
 	}
 
-	_ = st.MarkOutboxComplete(ctx, ob.OutboxID, "in-flight", "{}")
+	if in.Authorize != nil {
+		if err := in.Authorize(ctx); err != nil {
+			return PublishPRResult{}, err
+		}
+	}
+	if err := st.MarkOutboxComplete(ctx, ob.OutboxID, "in-flight", "{}"); err != nil {
+		return PublishPRResult{}, err
+	}
 	prNum, err := client.CreatePR(ctx, in.Repo, in.HeadBranch, in.BaseBranch, core.Redact(in.Title), core.Redact(in.Body)+"\n\n"+marker, isDraft)
 	if err != nil {
 		var ce *core.Error
@@ -224,44 +232,28 @@ func (c *HTTPGitHubPRClient) CreatePR(ctx context.Context, repo, headBranch, bas
 
 // GetPRStatus fetches remote pull request state for R12 lifecycle reconciliation.
 func (c *HTTPGitHubPRClient) GetPRStatus(ctx context.Context, repo string, number int) (PRStatus, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/pulls/%d", c.baseURL, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return PRStatus{}, err
+	if !validRepositorySlug(repo) || number <= 0 {
+		return PRStatus{}, core.InvalidInput("invalid_pull_request", "expected repository and pull request number")
 	}
-	c.setHeaders(req)
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return PRStatus{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return PRStatus{}, core.AuthDenied("github_token_invalid", fmt.Sprintf("github pull status denied credentials (HTTP %d)", resp.StatusCode))
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return PRStatus{}, fmt.Errorf("github pull status returned HTTP %d", resp.StatusCode)
+	type head struct {
+		SHA  string `json:"sha"`
+		Ref  string `json:"ref"`
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 	}
 	var raw struct {
 		Number int    `json:"number"`
 		State  string `json:"state"`
 		Merged bool   `json:"merged"`
 		Draft  bool   `json:"draft"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			SHA string `json:"sha"`
-		} `json:"base"`
+		Head   head   `json:"head"`
+		Base   head   `json:"base"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := c.getReviewJSON(ctx, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), &raw); err != nil {
 		return PRStatus{}, err
 	}
-	return PRStatus{
-		Number:  raw.Number,
-		State:   raw.State,
-		Merged:  raw.Merged,
-		Draft:   raw.Draft,
-		HeadSHA: raw.Head.SHA,
-		BaseSHA: raw.Base.SHA,
-	}, nil
+	return PRStatus{Number: raw.Number, State: raw.State, Merged: raw.Merged, Draft: raw.Draft,
+		HeadSHA: raw.Head.SHA, BaseSHA: raw.Base.SHA, HeadBranch: raw.Head.Ref, BaseBranch: raw.Base.Ref,
+		HeadRepo: raw.Head.Repo.FullName, BaseRepo: raw.Base.Repo.FullName}, nil
 }

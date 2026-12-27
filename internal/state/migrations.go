@@ -289,6 +289,42 @@ INSERT OR IGNORE INTO daemon_state (id, paused_all, pause_reason, active_pid, so
 VALUES (1, 0, '', 0, '', '', '');
 `,
 	},
+	{
+		version: 3,
+		name:    "inference_admission",
+		sql: `
+CREATE TABLE routing_tasks (
+	task_id TEXT PRIMARY KEY REFERENCES tasks(task_id) ON DELETE CASCADE,
+	policy_digest TEXT NOT NULL,
+	model_pin TEXT NOT NULL,
+	no_escalation INTEGER NOT NULL
+);
+CREATE TABLE inference_attempts (
+	run_id TEXT PRIMARY KEY,
+	task_id TEXT NOT NULL,
+	profile TEXT NOT NULL,
+	model TEXT NOT NULL,
+	provider TEXT NOT NULL,
+	model_revision TEXT NOT NULL,
+	policy_digest TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	approved_by TEXT NOT NULL,
+	outcome TEXT NOT NULL DEFAULT 'unknown',
+	created_at TEXT NOT NULL,
+	finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX inference_attempts_task ON inference_attempts(task_id, created_at);
+CREATE TABLE inference_charges (
+	run_id TEXT NOT NULL REFERENCES inference_attempts(run_id) ON DELETE CASCADE,
+	bucket TEXT NOT NULL,
+	metric TEXT NOT NULL,
+	reserved INTEGER NOT NULL CHECK (reserved >= 0),
+	actual INTEGER CHECK (actual >= 0),
+	PRIMARY KEY(run_id,bucket,metric)
+);
+CREATE INDEX inference_charges_bucket ON inference_charges(bucket,metric);
+`,
+	},
 }
 
 func applyMigrations(ctx context.Context, db *sql.DB, now string) error {

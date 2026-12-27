@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/RavaniRoshan/maintai/internal/core"
 	"github.com/RavaniRoshan/maintai/internal/policy"
@@ -11,21 +12,41 @@ import (
 
 // TaskCheckpoint stores engine-independent durable task continuity state (§26, R19, T19).
 type TaskCheckpoint struct {
-	Step             string           `json:"step"`
-	BaseRev          string           `json:"baseRev,omitempty"`
-	Findings         string           `json:"findings,omitempty"`
-	PatchArtifactRef string           `json:"patchArtifactRef,omitempty"`
-	EvidenceID       string           `json:"evidenceId,omitempty"`
-	Grade            core.Grade       `json:"grade,omitempty"`
-	Disposition      core.Disposition `json:"disposition,omitempty"`
-	BundleDir        string           `json:"bundleDir,omitempty"`
-	EngineHistory    []string         `json:"engineHistory,omitempty"`
-	NextAction       string           `json:"nextAction,omitempty"`
-	Reason           string           `json:"reason,omitempty"`
+	PRRunID                string           `json:"prRunId,omitempty"`
+	ReviewSignal           string           `json:"reviewSignal,omitempty"`
+	ReviewReason           string           `json:"reviewReason,omitempty"`
+	ReviewSummary          string           `json:"reviewSummary,omitempty"`
+	StartedReview          string           `json:"startedReview,omitempty"`
+	ReviewRevisions        int              `json:"reviewRevisions,omitempty"`
+	CompletedReviewSignals []string         `json:"completedReviewSignals,omitempty"`
+	PRHead                 string           `json:"prHead,omitempty"`
+	PRBranch               string           `json:"prBranch,omitempty"`
+	PRBaseBranch           string           `json:"prBaseBranch,omitempty"`
+	PRRepo                 string           `json:"prRepo,omitempty"`
+	PendingModel           string           `json:"pendingModel,omitempty"`
+	PendingRoutingDigest   string           `json:"pendingRoutingDigest,omitempty"`
+	PendingAttempt         int              `json:"pendingAttempt,omitempty"`
+	PendingRouteExpires    time.Time        `json:"pendingRouteExpires,omitzero"`
+	Step                   string           `json:"step"`
+	BaseRev                string           `json:"baseRev,omitempty"`
+	Findings               string           `json:"findings,omitempty"`
+	PatchProvider          string           `json:"patchProvider,omitempty"`
+	PatchArtifactRef       string           `json:"patchArtifactRef,omitempty"`
+	EvidenceID             string           `json:"evidenceId,omitempty"`
+	Grade                  core.Grade       `json:"grade,omitempty"`
+	Disposition            core.Disposition `json:"disposition,omitempty"`
+	BundleDir              string           `json:"bundleDir,omitempty"`
+	EngineHistory          []string         `json:"engineHistory,omitempty"`
+	NextAction             string           `json:"nextAction,omitempty"`
+	Reason                 string           `json:"reason,omitempty"`
 }
 
 // ResumeInput specifies parameters to resume a paused/investigated task (optionally on a new engine).
 type ResumeInput struct {
+	RoutingPolicy  string
+	Model          string
+	NoEscalation   bool
+	ApproveModel   bool
 	RepoRoot       string
 	TaskID         string
 	OverrideEngine string
@@ -72,6 +93,9 @@ func (s *Service) ResumeTask(ctx context.Context, in ResumeInput) (SolveResult, 
 
 	manifest := rep.CandidateManifest
 	if in.OverrideEngine != "" {
+		if inst.Routing != nil {
+			return SolveResult{}, core.AuthDenied("routing_engine_override_denied", "configured routing owns the inference binding")
+		}
 		for i := range manifest.Spec.Agents {
 			if manifest.Spec.Agents[i].Name == task.AgentName {
 				manifest.Spec.Agents[i].Engine = in.OverrideEngine
@@ -93,15 +117,45 @@ func (s *Service) ResumeTask(ctx context.Context, in ResumeInput) (SolveResult, 
 	}
 
 	var chk TaskCheckpoint
-	_ = json.Unmarshal([]byte(task.CheckpointJSON), &chk)
+	if err := json.Unmarshal([]byte(task.CheckpointJSON), &chk); err != nil {
+		return SolveResult{}, err
+	}
+	if chk.PRHead != "" && task.RemoteMarker != "" {
+		review, err := s.RefreshReview(ctx, task.TaskID)
+		if err != nil {
+			return SolveResult{}, err
+		}
+		if review.PendingSignal == "" || review.Task.State != core.TaskInReview {
+			return SolveResult{Task: review.Task}, core.Blocked("review_revision_unavailable", "no authorized revision is pending for the tracked pull request")
+		}
+		task = review.Task
+		if err := json.Unmarshal([]byte(task.CheckpointJSON), &chk); err != nil {
+			return SolveResult{}, err
+		}
+		if chk.StartedReview != chk.ReviewSignal {
+			chk.StartedReview = chk.ReviewSignal
+			chk.ReviewRevisions++
+			data, _ := json.Marshal(chk)
+			if err := s.store.ApplyReviewCheckpoint(ctx, task.TaskID, task.Version, task.State, string(data), ""); err != nil {
+				return SolveResult{}, err
+			}
+			task, err = s.store.GetTask(ctx, task.TaskID)
+			if err != nil {
+				return SolveResult{}, err
+			}
+		}
+	}
 	chk.EngineHistory = append(chk.EngineHistory, eff.Agent.Engine)
 
 	objective := task.ObjectiveSnapshot
+	if chk.ReviewReason != "" {
+		objective += "\n\nCurrent review signal (" + chk.ReviewReason + "): " + chk.ReviewSummary
+	}
 	if chk.Findings != "" {
 		objective += "\n\nPrior checkpoint findings:\n" + chk.Findings
 	}
 
-	return s.executeTaskPipeline(ctx, pipelineInput{
+	return s.executeMaintenance(ctx, pipelineInput{
 		RepoReport:   rep,
 		Task:         task,
 		Effective:    eff,
@@ -113,7 +167,7 @@ func (s *Service) ResumeTask(ctx context.Context, in ResumeInput) (SolveResult, 
 		Objective:    objective,
 		Checkpoint:   chk,
 		OutputDir:    in.OutputDir,
-	})
+	}, routingOverride{Model: in.Model, NoEscalation: in.NoEscalation, Approve: in.ApproveModel, Manual: true, PolicyDigest: in.RoutingPolicy})
 }
 
 func truncateStr(s string, maxLen int) string {

@@ -477,6 +477,14 @@ func (s *Store) AcquireLease(ctx context.Context, taskID, runID, step, engine, w
 
 // FinishExecution finalizes an execution and advances the task only if fencingToken still owns the active lease.
 func (s *Store) FinishExecution(ctx context.Context, runID string, fencingToken int64, outcome core.ExecutionOutcome, summary string, nextTaskState core.TaskState, checkpointJSON string) error {
+	return s.finishExecution(ctx, runID, fencingToken, outcome, summary, nextTaskState, checkpointJSON, "")
+}
+
+func (s *Store) FinishPublishedExecution(ctx context.Context, runID string, fencingToken int64, summary, checkpointJSON, marker string) error {
+	return s.finishExecution(ctx, runID, fencingToken, core.OutcomeSuccess, summary, core.TaskInReview, checkpointJSON, marker)
+}
+
+func (s *Store) finishExecution(ctx context.Context, runID string, fencingToken int64, outcome core.ExecutionOutcome, summary string, nextTaskState core.TaskState, checkpointJSON, marker string) error {
 	now := s.nowStr()
 	if checkpointJSON == "" {
 		checkpointJSON = "{}"
@@ -507,9 +515,10 @@ func (s *Store) FinishExecution(ctx context.Context, runID string, fencingToken 
 
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE tasks
-			SET state = ?, checkpoint_json = ?, version = version + 1, updated_at = ?
+			SET state = ?, checkpoint_json = ?, remote_marker=CASE WHEN ?='' THEN remote_marker ELSE ? END,
+			    version = version + 1, updated_at = ?
 			WHERE task_id = ?
-		`, string(nextTaskState), checkpointJSON, now, taskID); err != nil {
+		`, string(nextTaskState), checkpointJSON, marker, marker, now, taskID); err != nil {
 			return err
 		}
 

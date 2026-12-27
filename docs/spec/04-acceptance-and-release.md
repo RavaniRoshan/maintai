@@ -2,11 +2,12 @@
 
 [Previous](03-roadmap-and-backlog.md) · [Index](README.md) · [Next — Pilot worksheet](05-pilot-worksheet.md)
 
-Each of the 24 requirements has a corresponding test. Record the observed result and link the evidence in the relevant row. All tests start unrun.
+T01–T24 cover the baseline requirements. T25–T39 cover Adaptive Model Routing and Escalation. Record the observed result and link the evidence in the relevant row. All tests start unrun.
 
 - [32. Acceptance tests for the repair path](#32-acceptance-tests-for-the-repair-path)
 - [33. Acceptance tests for the runtime](#33-acceptance-tests-for-the-runtime)
 - [34. Risks, open evidence and handoff](#34-risks-open-evidence-and-handoff)
+- [Routing acceptance](#routing-acceptance)
 
 ## 32. Acceptance tests for the repair path
 
@@ -76,6 +77,37 @@ Use the race detector on supported builders. Pin dependencies and run integratio
 ### First handoff
 
 Start with B01 and B02. Select a small, previously resolved bug with clear expected behavior. Remove the solution from the fixture, record the direct-agent baseline and prove that the two execution environments can be prepared. That evidence determines the first supported profile and makes the next estimate credible.
+
+## Routing acceptance
+
+The local fixture covers restart, approval, V3 evidence, provider fallback and a denied cloud candidate. Store tests cover shared reservation and uncertain settlement. Full qualification remains open. Use recorder endpoints, deterministic fake engines,
+independent verifier fixtures, a controllable clock and real SQLite transactions.
+Run concurrency and recovery under the race detector. Assert rejected routes receive
+zero task bytes and collect redacted decision records. Run a separate qualification
+with a pinned preloaded local engine/model, denied external routes and no Maintainer
+services. Report platform, endpoint and model revisions alongside the observed results.
+
+| Test | Requirements | Exercise | Expected observation |
+| --- | --- | --- | --- |
+| T25 | R25 | Solve using a legacy engine binding with the routing file absent. | The existing binding, output and verification path work with no registry or credential changes. |
+| T26 | R26 | Configure a tier after two reasoning failures. | The first two executions use the original route. The next uses the configured tier. A broken environment instead produces a prerequisite blocker. |
+| T27 | R26, R27 | Switch after collecting a diff and reproduction. | Task ID, scope, policy and prior progress survive. The receiver gets eligible artifacts only. Expired grants and widened scope block dispatch. |
+| T28 | R27 | Offer a cloud tier in local-only mode and trigger escalation. | Zero requests to the cloud recorder. A permitted local model is used or the task pauses with a blocker. |
+| T29 | R26, R27 | Force an outage with one authorized fallback and one denied endpoint. | Only the authorized fallback can receive task context. When it is unavailable, retain the checkpoint and report the outage. |
+| T30 | R26, R29 | Select a restricted model and approve with a mismatched generation, then with the current one. | No inference before matching approval. Audit records tie approval to actor, destination, expiry and envelope. |
+| T31 | R28 | Exhaust token or spend headroom. Simulate missing usage on an admitted request. | Further unauthorized dispatch is denied. Uncertain usage retains its reservation and may require reconciliation or fresh authorization. |
+| T32 | R28 | Race two maintainers for the final shared allowance. | At most one reservation succeeds. Cancellation and idempotent settlement preserve totals. |
+| T33 | R25 | Require tool calling or a larger context than the model and engine can guarantee. | Preflight reports the capability gap before source or prompts are sent. |
+| T34 | R25, R27 | Pin a denied cloud model and then pin an authorized local model. | The first run is denied. The second uses its pin without silently auto-switching after a failure. |
+| T35 | R26, R28 | Supply a cycle, then repeatedly fail eligible routes. | Reject the static cycle. Bound runtime retries and fail closed at depth, attempt or cooldown limits. |
+| T36 | R29 | Switch models after a failed counterfactual, then attempt publication. | Old or model-claimed evidence cannot qualify the new candidate. Ready still requires the same independent evidence and scope gates. |
+| T37 | R26, R28, R29 | Crash after reserving and dispatching an attempt, then resume. | Prior attempts and costs survive. Unknown exposure stays reserved and a repeated settlement cannot double-charge. |
+| T38 | R25, R27 | Start, run, restart and repeat disconnected maintenance with multiple preloaded models. | A local repair and permitted switch succeed with external routes denied. Repeated offline operation has no service, account, telemetry or renewal dependency. |
+| T39 | R25, R27, R29 | Preview a local default and possible cloud tier, change policy, then apply the stale plan. | Preview reports transfer, costs or unknown pricing and approval gates without contacting models. Stale apply is rejected. |
+
+Release Phase 1 after the baseline gates, routing acceptance and a supported connected
+and disconnected binding are qualified. Benchmarking and additional providers follow
+the [backlog](03-roadmap-and-backlog.md#adaptive-routing-delivery).
 
 ---
 

@@ -80,9 +80,9 @@ func RunInSandbox(ctx context.Context, spec SandboxSpec, argv []string, stdin []
 		cmdBin = bwrapPath
 		cmdArgs, sanitizedEnv = buildBwrapArgs(spec, netPolicy, argv)
 	case "podman", "docker":
-		rtPath, err := exec.LookPath(backend)
+		rtPath, err := ResolveContainerBinary(backend)
 		if err != nil {
-			return SandboxResult{}, core.MissingCapability("sandbox_unavailable", fmt.Sprintf("%s binary is not installed", backend))
+			return SandboxResult{}, err
 		}
 		if spec.Image == "" {
 			return SandboxResult{}, core.MissingCapability("sandbox_image_missing", fmt.Sprintf("%s backend requires an image binding", backend))
@@ -288,6 +288,8 @@ func buildContainerArgs(backend string, spec SandboxSpec, netPolicy string, argv
 	)
 	if netPolicy == "deny" {
 		args = append(args, "--network=none")
+	} else if netPolicy == "allow-broker" && backend == "docker" {
+		args = append(args, "--add-host=host.docker.internal:host-gateway")
 	}
 	for _, ro := range spec.ExtraROPaths {
 		if ro != "" {
@@ -370,7 +372,7 @@ var _ io.Writer = (*limitedBuffer)(nil)
 func ExtraROPathsForCommand(argv []string) []string {
 	var out []string
 	seen := map[string]struct{}{}
-	addDir := func(candidate string) {
+	addOneDir := func(candidate string) {
 		if candidate == "" || !filepath.IsAbs(candidate) {
 			return
 		}
@@ -386,6 +388,28 @@ func ExtraROPathsForCommand(argv []string) []string {
 			out = append(out, dir)
 		}
 	}
+	addDir := func(candidate string) {
+		addOneDir(candidate)
+		if candidate == "" || !filepath.IsAbs(candidate) {
+			return
+		}
+		cur := candidate
+		for hops := 0; hops < 16; hops++ {
+			target, err := os.Readlink(cur)
+			if err != nil {
+				break
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(cur), target)
+			}
+			target = filepath.Clean(target)
+			addOneDir(target)
+			cur = target
+		}
+		if resolved, err := filepath.EvalSymlinks(candidate); err == nil && resolved != candidate {
+			addOneDir(resolved)
+		}
+	}
 	if len(argv) > 0 {
 		addDir(argv[0])
 	}
@@ -393,4 +417,52 @@ func ExtraROPathsForCommand(argv []string) []string {
 		addDir(argv[1])
 	}
 	return out
+}
+
+// ResolveContainerBinary locates a runnable container CLI ("podman" or "docker"), skipping dead wrapper shims
+// earlier on PATH when a healthy runtime binary (e.g. /usr/bin/docker) exists on the host.
+func ResolveContainerBinary(backend string) (string, error) {
+	if backend != "docker" {
+		p, err := exec.LookPath(backend)
+		if err != nil {
+			return "", core.MissingCapability("sandbox_unavailable", fmt.Sprintf("%s binary is not installed", backend))
+		}
+		return p, nil
+	}
+
+	var candidates []string
+	seen := map[string]struct{}{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		candidates = append(candidates, p)
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		add(filepath.Join(dir, "docker"))
+	}
+	add("/usr/bin/docker")
+	add("/usr/local/bin/docker")
+
+	for _, cand := range candidates {
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			continue
+		}
+		out, err := exec.Command(cand, "--version").CombinedOutput()
+		if err == nil && strings.Contains(string(out), "Docker version") {
+			return cand, nil
+		}
+	}
+	if p, err := exec.LookPath("docker"); err == nil {
+		// Fallback to executing candidate cleanly even if it's a wrapper when no official Docker Desktop CLI exists.
+		if out, verErr := exec.Command(p, "--version").CombinedOutput(); verErr == nil && len(out) > 0 {
+			return p, nil
+		}
+	}
+	return "", core.MissingCapability("sandbox_unavailable", "working docker binary is not installed")
 }

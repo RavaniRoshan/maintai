@@ -11,12 +11,16 @@ import (
 
 // PRStatus mirrors remote pull request lifecycle state (§22).
 type PRStatus struct {
-	Number  int
-	State   string // "open", "closed"
-	Merged  bool
-	Draft   bool
-	HeadSHA string
-	BaseSHA string
+	Number     int
+	State      string // "open", "closed"
+	Merged     bool
+	Draft      bool
+	HeadSHA    string
+	BaseSHA    string
+	HeadBranch string
+	BaseBranch string
+	HeadRepo   string
+	BaseRepo   string
 }
 
 // RevisionAction enumerates runtime decisions for an in-review PR (§18, R12).

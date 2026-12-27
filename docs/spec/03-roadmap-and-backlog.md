@@ -2,11 +2,12 @@
 
 [Previous](02-technical-design.md) · [Index](README.md) · [Next — Acceptance tests and release](04-acceptance-and-release.md)
 
-Proposed release criteria • Decision draft 0.1 • 27 December 2026 • 18 proposed work items
+Proposed release criteria • Decision draft 0.1 • 27 December 2026 • Baseline backlog and adaptive-routing extension
 
 - [29. Solo-founder roadmap](#29-solo-founder-roadmap)
 - [30. First build queue](#30-first-build-queue)
 - [31. Alpha and release queue](#31-alpha-and-release-queue)
+- [Adaptive routing delivery](#adaptive-routing-delivery)
 
 ## 29. Solo-founder roadmap
 
@@ -19,7 +20,7 @@ All ranges are cumulative planning targets from kickoff for one founder working 
 | M0 · Feasibility | Days 1-3 | Pick a real pilot issue with owner permission. Freeze its base and expected result. Run a direct-agent comparison. Check engine execution, Docker isolation and offline route feasibility. |
 | M1 · Vertical proof | Weeks 2-4 | `init` and `solve 142` deliver one real authorized PR in a pilot repo, V3 evidence, durable history and cleanup. An inconclusive case creates only a draft or report. |
 | M2 · Developer alpha | Weeks 6-10 | Idempotent apply, trusted events, schedules, revision handling, recovery, resource controls, portable knowledge and bounded single-host concurrency. |
-| M3 · Open-source MVP | Months 3-6 | Complete local-only proof, verified packaging and adapters, full acceptance matrix, direct-agent comparison and policy review. Publish the support matrix and negative results. |
+| M3 · Open-source MVP | Months 3-6 | Complete local-only proof, verified packaging and adapters, full acceptance matrix, direct-agent comparison and policy review. Publish the support matrix and negative results. The routing extension adds the B19–B22 Phase 1 gate. |
 
 ### Protect the critical path
 
@@ -62,6 +63,25 @@ Run `maintainer init` on the approved checkout. Inspect `maintainer plan`. Invok
 | B16 · Portability | B08, B15 | Generic executable runs the protocol, including limits and cancellation. A task resumes from a validated checkpoint on a second engine. | Proposed | — |
 | B17 · Offline kit | B02, B11, B16 | Disconnected repair succeeds from preloaded artifacts. Endpoint loss cannot trigger a hosted retry. | Proposed | — |
 | B18 · Release | B12-B17 | Complete pilot, record unresolved defects, restore a backup, review license and packaging, publish tested platforms and an operator guide. | Proposed | — |
+
+## Adaptive routing delivery
+
+Keep B01–B18 as the baseline. Build Phase 1 on the existing isolation, restart, local
+inference and verification paths. Run baseline pilot and hardware work in parallel
+where authorized. M3 release qualification adds T25–T39 for the routing extension.
+
+| Item | Phase / priority | Depends on | Done when | Status |
+| --- | --- | --- | --- | --- |
+| B19 · Registry and compatible provider boundary | 1 / P0 | B03, B06, B08, B17 | Legacy bindings run unchanged. Validate the optional file, declare capability overrides, and qualify one local and one authorized hosted route with enforced engine controls. T25, T33, T38. | Local adapter implemented. Hosted qualification open |
+| B20 · Policy, planning and route explanation | 1 / P0 | B05, B07, B19 | Resolve ordered policies, honor pins and revocations, expose deterministic plan/explain output and deny unauthorized transfers before any inference. T28, T34, T39. | Implemented. Full matrix open |
+| B21 · Attempt admission and audit ledger | 1 / P0 | B04, B14, B19 | Reserve cumulative and shared budgets atomically, settle once, retain uncertain exposure and link redacted usage to task and evidence. T31, T32, T37. | Implemented. Full matrix open |
+| B22 · Escalation and checkpoint handoff | 1 / P0 | B09, B16, B20, B21 | Retry, switch or fall back under typed triggers, approval and durable limits. Resume from permitted artifacts, retain verification and terminate loops. T26–T30, T35–T38. | Implemented for local fixture. Full matrix open |
+| B23 · Provider and operator expansion | 2 / P1 | B22 | Add qualified adapters, conditional routes, active health and fallback chains, hardware-aware admission, benchmark fixtures, calendar and lifecycle limits, and aggregate resource/cost reports. Verify deterministic degraded behavior in outage and saturation drills. | Partial |
+| B24 · Performance-based routing | 3 / P2 | B23, B15 | Compare routes with scoped verified outcomes and human effort. Show recommendations with provenance, require approval for policy changes, and test bounded repository optimization before multi-agent or fleet coordination. | Partial |
+
+Defer provider breadth, GPU scheduling, interactive registry management and learned
+ranking. A persisted checkpoint, enforceable broker, deterministic policy, independent
+verification and bounded admission are prerequisites for automatic switching.
 
 ### Founder and coding-agent working agreement
 

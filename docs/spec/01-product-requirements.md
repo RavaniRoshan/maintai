@@ -13,6 +13,7 @@ Working name • Decision draft 0.1 • 27 December 2026 • Solo founder
 - [07. Evidence and pull request ownership](#07-evidence-and-pull-request-ownership)
 - [08. Operating the service](#08-operating-the-service)
 - [09. Knowledge that survives the engine](#09-knowledge-that-survives-the-engine)
+- [Adaptive Model Routing and Escalation](#adaptive-model-routing-and-escalation)
 - [10. Proving value before expanding](#10-proving-value-before-expanding)
 
 ## 01. The product decision
@@ -99,7 +100,7 @@ The unit of deployment is one named maintainer with one primary repository. A ma
 | Installation | Standalone CLI, Linux execution, local Docker, offline bundle and a cross-platform command design. Publish tested platform combinations. |
 | Discovery | Automatic read-only assessment, versioned YAML, manual overrides, validation, dry plan and explicit activation. One maintainer is the default. |
 | Work intake | Local text and file tasks, GitHub issue numbers, trusted labels, bounded automatic investigation, schedules and optional scoped auto-fix. |
-| Execution | Isolated workspaces, Codex first, configurable executable adapter, one proven local inference route and resumable checkpoints. |
+| Execution | Isolated workspaces, Codex first, configurable executable adapter, one proven local inference route, resumable checkpoints and optional deterministic model routing and escalation. |
 | Review | Baseline, regression evidence, V3 review gate, qualified drafts, owner-controlled merge and bounded revisions until PR closure. |
 | Operations | Single-host daemon, multiple maintainers, deduplication, path coordination, limits, safe shutdown, redacted evidence and recovery. |
 | Knowledge | Scoped observations, durable history, approved Git content, developer-authored skills and explicit execution trust. |
@@ -220,6 +221,27 @@ The authentication maintainer observes timeouts after connection pool exhaustion
 ### Later learning loop
 
 [Letta's background memory consolidation](https://docs.letta.com/configuration/memory), [LangGraph's scoped stores](https://docs.langchain.com/oss/python/concepts/memory) and [Hermes' reusable skills](https://github.com/NousResearch/hermes-agent) are useful precedents. Later versions can consolidate experience, flag contradictions and propose new or improved procedures. Each new or updated skill requires human approval before operational reuse. No model training or automatic grant of authority is required.
+
+## Adaptive Model Routing and Escalation
+
+The maintainer owns the task for its entire lifecycle. Models are interchangeable
+compute resources where the engine supports enforced selection. Select routes for
+verified outcomes, considering quality, latency, reliability, privacy, inference
+cost and human intervention. Operators can start with one model and opt into routing
+through infrastructure as code.
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| R25 | **Select.** Resolve an operator-owned provider and model registry, reusable profiles and deterministic routing from task facts. Preserve single-model operation without additional configuration. Detect ineligible capabilities before sending task data. |
+| R26 | **Escalate.** Switch only on a configured, typed trigger within attempt and depth limits. Use checkpoint handoff, preserve the original grant and require explicit approval for restricted routes. |
+| R27 | **Constrain inference.** Enforce authorized destinations and data transfer on each attempt. A disconnected installation never contacts external inference or Maintainer-operated services. |
+| R28 | **Account for the lifecycle.** Atomically reserve applicable budgets, accumulate attempts and usage across retries, revisions and restarts, and stop or request approval when limits prevent admission. |
+| R29 | **Explain results.** Link route, reason, approval, usage and verification outcome in scoped audit history. Independent verification retains authority over evidence grades and publication eligibility. |
+
+The MVP uses deterministic routing with rule-based escalation and one qualified compatible
+provider adapter. Later work expands providers, health and cost tools. Performance-based
+recommendations and adaptive selection remain future capabilities within approved policy.
+See the [routing specification](09-model-routing.md) and [delivery backlog](03-roadmap-and-backlog.md#adaptive-routing-delivery).
 
 ## 10. Proving value before expanding
 

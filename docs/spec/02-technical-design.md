@@ -63,12 +63,19 @@ The module IDs below are stable ownership boundaries. Each module imports only e
 | inventory | Safe discovery, capability report and plans | policy |
 | workspace | Worktrees, approved executor, result capture | policy |
 | knowledge | History, permission-filtered retrieval and skills | state, policy |
-| engines | Codex and executable protocol inside a workspace | workspace, knowledge |
+| engines | Codex and executable protocol inside a workspace, with qualified model-control mappings | workspace, knowledge |
 | evidence | Counterfactual checks and independent grading | workspace |
 | sources | Local intake, GitHub events and identity resolution | policy |
 | delivery | Guarded patch export and GitHub publication | evidence, state, policy |
-| runtime | Task state, grants, scheduling and orchestration | inventory, engines, sources, delivery |
+| runtime | Task state, grants, scheduling, orchestration and route decisions | inventory, engines, sources, delivery |
 | control | CLI, local socket and daemon lifecycle | runtime |
+
+Routing extends `policy` for registry validation and eligibility, `state` for route
+history and reservation transactions, `knowledge` for scoped context projections,
+and `runtime` for decisions and recovery. The composition root wires a narrow
+inference broker and provider interfaces. Introduce provider adapters as a separate
+module depending on `core` and `policy` when B19 lands. Neither provider nor engine
+adapters own task transitions or depend on each other.
 
 ### Repository conventions
 
@@ -94,6 +101,21 @@ All commands below are design contracts. The binary is not part of this specific
 | `maintainer resume TASK` | Reauthorize remaining work and use the latest valid checkpoint. `resume --all` only clears the global pause. |
 | `maintainer memory export --out DIR` | Export portable, approved knowledge. `memory list` shows provenance and trust state. |
 
+### Routing commands
+
+These commands extend the existing JSON and exit-code conventions.
+
+| Invocation | Effect |
+| --- | --- |
+| `maintainer models list` / `models status` | List configured models and report cached health, effective class and capability gaps. No network calls. |
+| `maintainer models test MODEL` | Explicitly probe an approved binding with synthetic input. Apply normal authorization, route restrictions and admission. |
+| `maintainer routing validate` | Validate the routing file and installation references offline. |
+| `maintainer routing explain TASK` | Show recorded decisions, or evaluate local task facts and a selected plan without inference. Include filters, rule and budget reasons. |
+| `maintainer solve 142 --model MODEL` / `--no-escalation` | Pin one route or disable automatic switches for this assignment. The same options apply to local solve. |
+| `maintainer resume TASK --model MODEL` | Request a manual switch under the current grant. Approval uses the existing task action path with an explicit destination and envelope. Add `--approve-model` to approve the exact pending attempt. |
+
+Models are added by editing operator-owned configuration. `models benchmark MODEL` runs one synthetic sample. `routing performance TASK` reports repository-scoped cohorts. Reauthorize a revised policy with `resume TASK --routing-policy DIGEST` after reviewing and applying the plan. `routing reconcile TASK RUN --confirmed-stopped` records provider completion and releases held concurrency while retaining unverified spend and token bounds. A generated registry editor and fleet-wide cost reports remain future work.
+
 ### Exit behavior
 
 `0` successful request, `2` invalid arguments or configuration, `3` missing capability, `4` authorization required or denied, `5` resource limit, `6` verification or execution blocked, `7` external state uncertain. Accepted asynchronous work returns an ID. A successful submission never implies a successful fix.
@@ -107,7 +129,8 @@ All commands below are design contracts. The binary is not part of this specific
 3. Detect a configured engine by approved installation metadata. Distinguish configured, available, tested and blocked. Detect multiple roots, overlapping agents and missing environment inputs. Report uncertain commands as suggestions.
 4. Read approved Git knowledge, load any existing declaration and generate a candidate only when needed. Save the proposal under local state. Leave tracked and untracked working files untouched. A first run with missing dependencies can still return useful inventory.
 5. Produce a plan keyed by repository ID, base revision, canonical configuration, active generation, installation rules, approved resources and trust decisions. Show additions, revocations, changes in egress and which check commands would execute.
-6. On apply, recheck identity and plan inputs under the writer lock. Reject a stale plan. In one transaction create or reconcile registrations, schedules and event cursors. Identical re-apply returns the existing generation. Deactivation stops new work and retains history.
+6. With routing configured, inventory may recommend defaults from approved local metadata and save a proposal locally. Ordinary init does not scan the network or probe providers. An explicit `models test` may refresh approved endpoint metadata. Plan shows the selected profiles, potential transfers, approval gates, estimated costs and unknowns without model calls.
+7. On apply, recheck identity and plan inputs under the writer lock. Reject a stale plan. In one transaction create or reconcile registrations, schedules and event cursors. Identical re-apply returns the existing generation. Deactivation stops new work and retains history.
 
 ### Profile support
 
@@ -172,7 +195,7 @@ A schema-valid document can still be unsafe or impossible to run. Validate the u
 
 ### Effective policy
 
-For permissions, intersect installation, repository, agent and task grants. Explicit deny wins. For required checks and protected paths, use their union. For finite budgets and expirations, take the smallest remaining allowance. Never allow task text or retrieved memory to alter this computation.
+For permissions, intersect installation, repository, agent and task grants. Explicit deny wins. For required checks and protected paths, use their union. For finite budgets and expirations, take the smallest remaining allowance. Never allow task text or retrieved memory to alter this computation. The [routing configuration](09-model-routing.md#effective-configuration-and-selection) adds scoped preferences within these constraints. Its provider and credential bindings remain operator-owned.
 
 An `auto-confirmed` agent also needs a locally approved auto-fix rule, deterministic eligibility and prior reproduction evidence. Otherwise it waits for explicit authorization. An agent may propose changes to configuration only as an inert report, outside its active source patch.
 
@@ -190,7 +213,8 @@ A GitHub App installation is the preferred connected identity. Resolve the stabl
 | --- | --- |
 | Identity | Grant ID, repository, canonical issue, issuing actor, timestamp, source event and policy revision. |
 | Intent | Approved issue snapshot, permitted behavior, task owner, paths, permitted outputs, required evidence and forbidden files. |
-| Limits | Deadline, remaining total cost or resource caps and revision count. Preserve across retries. |
+| Limits | Deadline, remaining total cost or resource caps and revision count. Preserve across retries and model switches. |
+| Inference | Allowed destinations and data classes, routing generation and any approved target model, bounded envelope and expiry. |
 | Validity | Active, suspended, expired or revoked, with reason and history. Recheck immediately before each external effect. |
 
 The trusted operator's explicit solve or a verified assignment grants one bounded lifecycle. Use the `maintainer:fix` label for implementation and `maintainer:investigate` for diagnosis only. No general comment command is required at launch. Freeze material issue text at authorization. New text is evidence for review and cannot broaden the grant.
@@ -218,6 +242,11 @@ Separate agent registration, task and execution state. A task can stay open for 
 
 **Execution states.** Queued, leased, running, collecting and finished. Terminal execution outcomes are success, error, lost, timeout or cancelled. The task can continue after any safe checkpoint. An execution never mutates an expired lease.
 
+**Model switches.** Checkpoint the current attempt and re-enter authorization and
+resource admission for the next execution. Keep the same task, grant and cumulative
+ledger. Use existing waiting and blocked states for approvals and unmet prerequisites.
+See [escalation lifecycle](09-model-routing.md#attempts-escalation-and-recovery).
+
 **Uncertain writes.** A crash after a push may leave the DB behind GitHub. Reconcile using the task's branch, expected head and PR marker before retrying. If the remote outcome cannot be established, block and surface the uncertainty. Never automatically retry a side effect with an unknown result.
 
 ## 19. Isolation and trust boundaries
@@ -236,7 +265,7 @@ Collect only regular files and the intended diff. Reject special files, unsafe l
 | --- | --- |
 | Sandbox | Unprivileged user, dropped capabilities, no privileged mode, no host Docker socket, read-only base image and bounded writable scratch. No host home directories. |
 | Networking | Deny outbound by default. A separate broker exposes only approved inference. Test stages use no external network. Restrict internal services by explicit profile. |
-| Credentials | The publisher holds short-lived GitHub credentials outside workers. The inference broker holds provider secrets. Untrusted code never receives installation credentials. |
+| Credentials | The publisher holds short-lived GitHub credentials outside workers. The inference broker holds provider secrets and enforces the pinned destination and data policy at dispatch. Untrusted code never receives installation credentials. |
 | Impact | Apply CPU, memory, process, disk, output and time limits. If a required limit is unavailable, report blocked before execution. |
 | Publication | Protect CI workflows, trust policy, credentials, approval files and repository intelligence. Enforce read and write boundaries independently. |
 
@@ -247,6 +276,11 @@ Review [Docker's security model](https://docs.docker.com/engine/security/) and [
 The adapter runs inside the execution boundary with a sanitized environment. It receives a bounded task, context and workspace. The coordinator alone can approve, update authoritative state or publish. The adapter returns a proposal, usage where available and a summary.
 
 See the [request and event examples](06-examples.md#adapter-request) and [wire schemas](07-schemas.md#adapter-request).
+
+The [Adaptive Model Routing and Escalation specification](09-model-routing.md)
+defines optional installation-level selection, the provider adapter interface and
+the checkpoint handoff. Fixed and opaque model controls have explicit compatibility
+rules. Qualification must prove the engine cannot route around the approved boundary.
 
 ### Adapter v1
 
@@ -301,6 +335,11 @@ Find an existing PR by task marker and head before creating through the [pull re
 
 ### Revision rules
 
+`maintainer review TASK` refreshes the tracked PR. Trusted review requests and
+configured failed checks are pinned to the published head. The operator invokes
+`resume TASK` to run the revision under the original grant and current verification
+policy. An optional daemon poll refreshes the same signals.
+
 An approved review request, actionable CI failure or merge conflict consumes a revision cycle. Re-fetch base and trusted feedback, reapply only in-scope changes and recompute evidence. Do not edit CI to make it green. If a ready PR becomes stale, invalidate the status immediately and return to draft where supported. Escalate conflicting feedback or new access requirements.
 
 ### Example review summary
@@ -334,7 +373,7 @@ Lock the canonical task first, then acquire overlapping path prefixes in sorted 
 | Attempts | Three total execution attempts per implementation or revision cycle. Stop sooner on a repeat of the same unexplained failure. |
 | Duration | 1,800 seconds of cumulative active execution per task. Seven calendar days to review before grant renewal. Waiting time consumes no inference. |
 | Revisions | Five revision cycles per task. Never replenish task totals on a retry or engine change. |
-| Metering | Reserve the upper bound before a metered call, settle reported usage, retain unresolved reservations after uncertain calls and block if a hard ceiling cannot be enforced. |
+| Metering | Reserve the upper bound before a metered call, settle reported usage, retain unresolved reservations after uncertain calls and block if a hard ceiling cannot be enforced. Routed attempts reserve all applicable limits in the same transaction. |
 
 These settings are operator-adjustable proposals. Include command, verifier and inference work in the ledger. Apply the smallest allowance across installation, repository, agent and task. No default dollar amount is assumed.
 
@@ -352,7 +391,7 @@ Use one service-owned local SQLite database for durable state and a private arti
 | evidence, artifacts | Candidate tree, base, check IDs, environment digest, file reference, grade and invalidation reason. |
 | ledger, outbox | Resource reservations and settlements. Unique side-effect key by task, operation, candidate and target. Record intent before I/O. |
 | memories, skills | Scope, visibility, provenance, trust, revision, supersession and expiry. Explicit approval binds immutable content. |
-| audit | Actor, action, time, target, before and after references, result and redaction status. Append through the service. |
+| audit | Actor, action, time, target, before and after references, result and redaction status. Append through the service. Routing records link policy, destination, attempt, reservation, approval and verifier outcome. |
 
 ### Recovery sequence
 
@@ -392,7 +431,7 @@ Use 400 for malformed input, 403 for denied actions, 409 for stale or conflictin
 
 | Layer | Storage, access and invalidation |
 | --- | --- |
-| Task checkpoint | Current objective, step, scope, base and result references. Local to an authorized task. Revalidate on resume. |
+| Task checkpoint | Current objective, step, scope, base and result references. Local to an authorized task. Revalidate on resume and filter each model handoff for the destination. |
 | Raw experience | Redacted, source-linked observations in local or self-hosted state. Other agents see matching authorized scopes automatically as untrusted evidence. |
 | Approved knowledge | Versioned Markdown under `.maintainer/knowledge/`. Human review records provenance and applicability. Discovery is automatic. Receiving policy determines trust. |
 | Executable skill | Developer-authored files under `.maintainer/skills/`. A trusted grant binds the complete content, dependencies, allowed tools, scope and version. A change disables execution until reapproved. |
@@ -424,7 +463,7 @@ Self-generated skills, background consolidation and organization-wide learning a
 | --- | --- |
 | Single Linux workstation | Local execution and inference. Close the CLI and confirm the daemon completes the accepted task. |
 | On-premises server | Start the daemon under a service manager. Disconnect the operator. Reconnect via existing shell and verify exactly one completed result. |
-| Separate model host | Allow only the configured private route through a broker. Loss of that endpoint pauses work. No external retry. |
+| Separate model host | Allow only configured private routes through a broker. Loss of the endpoint pauses legacy single-binding work. With routing, an explicitly authorized private fallback may be used. |
 | Fully disconnected | Preload everything. Verify no nonlocal requests, including startup and error paths. The local artifact replaces a hosted PR. |
 | DGX Spark target | Qualify the actual Linux arm64 build, images, engine, memory pressure, throughput and safe parallelism. Publish the exact tested model profile or mark it unverified. |
 
@@ -443,7 +482,7 @@ Expose queue age, active leases, budget remaining, blocked reasons, provider rea
 | Baseline red | Identify failing checks and compare by identity. Pause a repair where the original failure obscures the witness. Preserve the baseline. |
 | Missing model or dependency | Keep the inventory and report the precise missing component. Permit local retry after a user installs it. |
 | Grant revoked during a run | Deny new tool and publication actions, terminate privileged execution and preserve permitted evidence. Reconcile any write already sent. |
-| Provider rate limit or outage | Persist cursor, honor retry delay and cap retries. Reconcile before retrying writes. |
+| Provider rate limit or outage | Persist cursor, honor retry delay and cap retries. Reconcile before retrying writes. For inference, use only declared and authorized fallback or preserve a checkpoint and pause. |
 | Repeated or flaky failure | Preserve contradictory outcomes, withhold V3 and ask for a deterministic fixture. Never silently retry until green. |
 | Host restart or disk pressure | Stop new reservations, fence abandoned jobs, reconcile artifacts and leases, prune disposable state and resume only safe steps. |
 | Concurrent human update | Preserve the human branch, invalidate stale evidence and re-plan from the new base. Escalate unexpected edits. |

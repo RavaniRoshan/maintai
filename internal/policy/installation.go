@@ -1,15 +1,27 @@
 package policy
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/RavaniRoshan/maintai/internal/core"
 	"gopkg.in/yaml.v3"
 )
 
 // InstallationConfig holds operator-owned bindings outside repository checkout (§15-16).
+type TrustedReviewCheck struct {
+	Name  string `json:"name" yaml:"name"`
+	AppID int64  `json:"appId" yaml:"appId"`
+}
+
 type InstallationConfig struct {
+	ReviewChecks      []TrustedReviewCheck     `json:"reviewChecks,omitempty" yaml:"reviewChecks,omitempty"`
+	PollReviews       bool                     `json:"pollReviews,omitempty" yaml:"pollReviews,omitempty"`
+	Routing           *RoutingConfig           `json:"-" yaml:"-"`
 	Version           int                      `json:"version" yaml:"version"`
 	Engines           map[string]EngineBinding `json:"engines" yaml:"engines"`
 	Checks            map[string]CheckBinding  `json:"checks" yaml:"checks"`
@@ -39,6 +51,8 @@ type EngineBinding struct {
 	Image              string            `json:"image,omitempty" yaml:"image,omitempty"`
 	NetworkPolicy      string            `json:"networkPolicy" yaml:"networkPolicy"` // "deny", "allow-broker"
 	ModelDestination   string            `json:"modelDestination" yaml:"modelDestination"`
+	LocalProvider      string            `json:"localProvider,omitempty" yaml:"localProvider,omitempty"`
+	Model              string            `json:"model,omitempty" yaml:"model,omitempty"`
 	EndpointURL        string            `json:"endpointURL,omitempty" yaml:"endpointURL,omitempty"`
 	AllowedEgressHosts []string          `json:"allowedEgressHosts,omitempty" yaml:"allowedEgressHosts,omitempty"`
 	Env                map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
@@ -73,8 +87,28 @@ func LoadInstallation(path string) (InstallationConfig, error) {
 	if cfg.Version != 1 {
 		return InstallationConfig{}, core.InvalidInput("invalid_installation_version", fmt.Sprintf("unsupported installation config version %d", cfg.Version))
 	}
+	for _, check := range cfg.ReviewChecks {
+		if check.AppID <= 0 || check.Name == "" || len(check.Name) > 128 {
+			return InstallationConfig{}, core.InvalidInput("invalid_review_check", "trusted checks require a name and a positive GitHub App ID")
+		}
+	}
 	if len(cfg.ProtectedPaths) == 0 {
 		cfg.ProtectedPaths = append([]string(nil), DefaultProtectedPaths...)
+	}
+	routing, err := os.ReadFile(filepath.Join(filepath.Dir(path), "model-routing.yaml"))
+	if err == nil {
+		parsed, err := ParseRouting(routing)
+		if err != nil {
+			return InstallationConfig{}, err
+		}
+		installed, err := json.Marshal(cfg)
+		if err != nil {
+			return InstallationConfig{}, err
+		}
+		parsed.Digest = fmt.Sprintf("%x", sha256.Sum256(append(installed, parsed.Digest...)))
+		cfg.Routing = &parsed
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return InstallationConfig{}, core.InvalidInput("routing_config_unreadable", "could not read model-routing.yaml")
 	}
 	return cfg, nil
 }

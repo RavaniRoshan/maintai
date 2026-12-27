@@ -65,7 +65,7 @@ func ResolveEffectivePolicy(m core.Manifest, agentName string, inst Installation
 	if len(eng.Command) == 0 {
 		return EffectivePolicy{}, core.MissingCapability("engine_command_missing", fmt.Sprintf("engine %q has empty command binding", selected.Engine))
 	}
-	if m.Spec.Source == "local" && eng.NetworkPolicy != "" && eng.NetworkPolicy != "deny" && eng.ModelDestination != "local-only" && eng.ModelDestination != "private-lan" {
+	if inst.Routing == nil && m.Spec.Source == "local" && eng.NetworkPolicy != "" && eng.NetworkPolicy != "deny" && eng.ModelDestination != "local-only" && eng.ModelDestination != "private-lan" {
 		return EffectivePolicy{}, core.AuthDenied("unapproved_egress", fmt.Sprintf("local source forbids unapproved external model destination %q", eng.ModelDestination))
 	}
 

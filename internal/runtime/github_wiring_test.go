@@ -129,7 +129,26 @@ spec:
 	if res.Evidence.Grade != core.GradeV3 || !strings.Contains(res.Task.CanonicalKey, "org/orders#142") {
 		t.Fatalf("expected V3 for github:org/orders#142, got task=%+v ev=%+v", res.Task, res.Evidence)
 	}
+	if res.Task.State != core.TaskInReview {
+		t.Fatalf("published PR should keep task in review, got %s", res.Task.State)
+	}
 	if !prCreated || !strings.Contains(res.Task.RemoteMarker, "901") {
 		t.Fatalf("expected guarded PR publication #901 recorded in RemoteMarker, prCreated=%t marker=%q", prCreated, res.Task.RemoteMarker)
+	}
+}
+
+func TestParseGitHubSlugRequiresExactHostAndRepository(t *testing.T) {
+	cases := map[string]string{
+		"https://github.com/org/orders.git":              "org/orders",
+		"git@github.com:org/orders.git":                  "org/orders",
+		"ssh://git@github.com/org/orders.git":            "org/orders",
+		"https://example.test/github.com/org/orders.git": "",
+		"https://github.com.example.test/org/orders.git": "",
+		"git@github.com:org/orders/extra":                "",
+	}
+	for remote, want := range cases {
+		if got := parseGitHubSlug(remote); got != want {
+			t.Errorf("origin %s gives %q, want %q", remote, got, want)
+		}
 	}
 }

@@ -81,7 +81,7 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if sockPath, ok := IsDaemonResponsive(ctx, homeDir); ok {
 		client := NewSocketClient(sockPath)
 		switch sub {
-		case "pause", "cancel", "resume", "plan", "apply", "solve", "status", "logs":
+		case "pause", "cancel", "resume", "plan", "apply", "solve", "status", "logs", "models", "routing", "review":
 			if handled, code := tryDispatchOverSocket(ctx, client, wd, sub, subArgs, stdout, stderr, jsonOut); handled {
 				return code
 			}
@@ -128,6 +128,10 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdCancel(ctx, svc, subArgs, stdout, stderr, jsonOut)
 	case "resume":
 		return cmdResume(ctx, svc, wd, subArgs, stdout, stderr, jsonOut)
+	case "review":
+		return cmdReview(ctx, svc, subArgs, stdout, stderr, jsonOut)
+	case "models", "routing":
+		return cmdRouting(ctx, svc, sub, subArgs, stdout, stderr, jsonOut)
 	case "memory":
 		return cmdMemory(ctx, svc, wd, subArgs, stdout, stderr, jsonOut)
 	default:
@@ -137,6 +141,10 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func tryDispatchOverSocket(ctx context.Context, client *SocketClient, wd, sub string, args []string, stdout, stderr io.Writer, jsonOut bool) (bool, int) {
 	switch sub {
+	case "review":
+		return true, dispatchReview(ctx, client, args, stdout, stderr, jsonOut)
+	case "models", "routing":
+		return true, dispatchRouting(ctx, client, sub, args, stdout, stderr, jsonOut)
 	case "pause":
 		fs := newFlagSet("pause", stderr)
 		all := fs.Bool("all", false, "pause all")
@@ -181,7 +189,10 @@ func tryDispatchOverSocket(ctx context.Context, client *SocketClient, wd, sub st
 		all := fs.Bool("all", false, "resume global admission")
 		repo := fs.String("repo", wd, "repository path")
 		engine := fs.String("engine", "", "override engine")
-		flagArgs, posArgs := splitFlagsAndPositionals(args, map[string]bool{"--repo": true, "--engine": true})
+		model := fs.String("model", "", "select a model")
+		approveModel := fs.Bool("approve-model", false, "approve a pending model and attempt")
+		routingPolicy := fs.String("routing-policy", "", "authorize the reviewed routing policy digest")
+		flagArgs, posArgs := splitFlagsAndPositionals(args, map[string]bool{"--repo": true, "--engine": true, "--model": true, "--routing-policy": true})
 		if err := fs.Parse(flagArgs); err != nil {
 			return true, emitError(stdout, stderr, jsonOut, core.InvalidInput("invalid_flags", err.Error()))
 		}
@@ -201,7 +212,7 @@ func tryDispatchOverSocket(ctx context.Context, client *SocketClient, wd, sub st
 		}
 		var out runtime.SolveResult
 		if _, err := client.DoJSON(ctx, http.MethodPost, "/v1/tasks/"+posArgs[0]+"/actions", "", map[string]any{
-			"action": "resume", "repoRoot": *repo, "overrideEngine": *engine,
+			"action": "resume", "repoRoot": *repo, "overrideEngine": *engine, "model": *model, "approveModel": *approveModel, "routingPolicy": *routingPolicy,
 		}, &out); err != nil {
 			return true, emitError(stdout, stderr, jsonOut, err)
 		}
@@ -225,6 +236,7 @@ func tryDispatchOverSocket(ctx context.Context, client *SocketClient, wd, sub st
 			return true, emitJSON(stdout, p)
 		}
 		fmt.Fprintf(stdout, "Plan %s (repo=%s base=%s gen=%d->%d ready=%t)\n", p.PlanID, p.RepoID, shortSHA(p.BaseRev), p.ActiveGeneration, p.NextGeneration, p.Ready)
+		printRoutingPreview(stdout, p.Routes)
 		return true, core.ExitOK
 
 	case "apply":
@@ -251,9 +263,11 @@ func tryDispatchOverSocket(ctx context.Context, client *SocketClient, wd, sub st
 		file := fs.String("file", "", "local issue file")
 		local := fs.String("local", "", "local text")
 		outDir := fs.String("out", "", "bundle output dir")
+		model := fs.String("model", "", "pin a model")
+		noEscalation := fs.Bool("no-escalation", false, "disable automatic model switching")
 		async := fs.Bool("async", false, "submit asynchronously to daemon")
 		flagArgs, posArgs := splitFlagsAndPositionals(args, map[string]bool{
-			"--repo": true, "--agent": true, "--file": true, "--local": true, "--out": true,
+			"--repo": true, "--agent": true, "--file": true, "--local": true, "--out": true, "--model": true,
 		})
 		if err := fs.Parse(flagArgs); err != nil {
 			return true, emitError(stdout, stderr, jsonOut, core.InvalidInput("invalid_flags", err.Error()))
@@ -266,6 +280,7 @@ func tryDispatchOverSocket(ctx context.Context, client *SocketClient, wd, sub st
 			"bareTarget": strings.Join(posArgs, " "),
 			"outputDir":  *outDir,
 			"async":      *async,
+			"model":      *model, "noEscalation": *noEscalation,
 		}
 		if *async {
 			var acc map[string]any
@@ -483,7 +498,10 @@ func cmdResume(ctx context.Context, svc *runtime.Service, wd string, args []stri
 	all := fs.Bool("all", false, "resume global admission")
 	repo := fs.String("repo", wd, "repository path")
 	engine := fs.String("engine", "", "override engine")
-	flagArgs, posArgs := splitFlagsAndPositionals(args, map[string]bool{"--repo": true, "--engine": true})
+	model := fs.String("model", "", "select a model")
+	approveModel := fs.Bool("approve-model", false, "approve a pending model and attempt")
+	routingPolicy := fs.String("routing-policy", "", "authorize the reviewed routing policy digest")
+	flagArgs, posArgs := splitFlagsAndPositionals(args, map[string]bool{"--repo": true, "--engine": true, "--model": true, "--routing-policy": true})
 	if err := fs.Parse(flagArgs); err != nil {
 		return emitError(stdout, stderr, jsonOut, core.InvalidInput("invalid_flags", err.Error()))
 	}
@@ -504,6 +522,7 @@ func cmdResume(ctx context.Context, svc *runtime.Service, wd string, args []stri
 		RepoRoot:       *repo,
 		TaskID:         posArgs[0],
 		OverrideEngine: *engine,
+		Model:          *model, ApproveModel: *approveModel, RoutingPolicy: *routingPolicy,
 	})
 	if err != nil {
 		return emitError(stdout, stderr, jsonOut, err)
@@ -742,6 +761,7 @@ func cmdPlan(ctx context.Context, svc *runtime.Service, wd string, args []string
 		return emitJSON(stdout, p)
 	}
 	fmt.Fprintf(stdout, "Plan %s (repo=%s base=%s gen=%d->%d ready=%t)\n", p.PlanID, p.RepoID, shortSHA(p.BaseRev), p.ActiveGeneration, p.NextGeneration, p.Ready)
+	printRoutingPreview(stdout, p.Routes)
 	if len(p.Blockers) > 0 {
 		fmt.Fprintf(stdout, "Blockers: %s\n", strings.Join(p.Blockers, "; "))
 	}
@@ -774,8 +794,11 @@ func cmdSolve(ctx context.Context, svc *runtime.Service, wd string, args []strin
 	local := fs.String("local", "", "local task text")
 	outDir := fs.String("out", "", "bundle output directory")
 
+	model := fs.String("model", "", "pin a model")
+	noEscalation := fs.Bool("no-escalation", false, "disable automatic model switching")
+
 	flagArgs, posArgs := splitFlagsAndPositionals(args, map[string]bool{
-		"--repo": true, "--agent": true, "--file": true, "--local": true, "--out": true,
+		"--repo": true, "--agent": true, "--file": true, "--local": true, "--out": true, "--model": true,
 	})
 	if err := fs.Parse(flagArgs); err != nil {
 		return emitError(stdout, stderr, jsonOut, core.InvalidInput("invalid_flags", err.Error()))
@@ -791,7 +814,8 @@ func cmdSolve(ctx context.Context, svc *runtime.Service, wd string, args []strin
 		FilePath:   *file,
 		LocalText:  *local,
 		BareTarget: bare,
-		OutputDir:  *outDir,
+		Model:      *model, NoEscalation: *noEscalation,
+		OutputDir: *outDir,
 	})
 	if err != nil {
 		return emitError(stdout, stderr, jsonOut, err)
@@ -950,6 +974,9 @@ Commands:
   resume     Resume global admission (--all) or a task (<task-id>)
   status     Show registration, task history, and evidence summary
   logs       Show redacted audit logs for a task
+  review     Refresh a tracked pull request and check for revision signals
+  models     List, inspect or explicitly test model bindings
+  routing    Validate routing or explain a task decision
   memory     Inspect, export, or approve portable knowledge and skills
   backup     Create or restore consistent state backups (create|restore)
   bundle     Export or verify disconnected offline bundles (export|verify)

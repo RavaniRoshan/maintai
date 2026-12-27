@@ -131,6 +131,9 @@ func StartDaemonServerWithOptions(ctx context.Context, svc *runtime.Service, opt
 	mux.HandleFunc("GET /v1/events", s.handleListEvents)
 	mux.HandleFunc("POST /v1/control", s.withIdempotency("POST /v1/control", s.handleControl))
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
+	mux.HandleFunc("GET /v1/models", s.handleModels)
+	mux.HandleFunc("GET /v1/tasks/{id}/routing-performance", s.handleRoutingPerformance)
+	mux.HandleFunc("POST /v1/models/test", s.withIdempotency("POST /v1/models/test", s.handleModelTest))
 	mux.HandleFunc("GET /v1/tasks/{id}/logs", s.handleLogs)
 
 	s.httpSrv = &http.Server{
@@ -160,6 +163,9 @@ func StartDaemonServerWithOptions(ctx context.Context, svc *runtime.Service, opt
 				return
 			case now := <-ticker.C:
 				_, _ = s.svc.RunScheduleTick(s.baseCtx, now.UTC())
+				reviewCtx, cancel := context.WithTimeout(s.baseCtx, min(tick, 10*time.Second))
+				_ = s.svc.RefreshOpenReviews(reviewCtx)
+				cancel()
 			}
 		}
 	}()
@@ -342,13 +348,15 @@ func (s *DaemonServer) handleApplications(w http.ResponseWriter, r *http.Request
 
 func (s *DaemonServer) handleCreateTask(w http.ResponseWriter, r *http.Request, body []byte) (int, any, error) {
 	var req struct {
-		RepoRoot   string `json:"repoRoot"`
-		AgentName  string `json:"agentName"`
-		FilePath   string `json:"filePath"`
-		LocalText  string `json:"localText"`
-		BareTarget string `json:"bareTarget"`
-		OutputDir  string `json:"outputDir"`
-		Async      bool   `json:"async"`
+		RepoRoot     string `json:"repoRoot"`
+		AgentName    string `json:"agentName"`
+		FilePath     string `json:"filePath"`
+		LocalText    string `json:"localText"`
+		BareTarget   string `json:"bareTarget"`
+		OutputDir    string `json:"outputDir"`
+		Async        bool   `json:"async"`
+		Model        string `json:"model"`
+		NoEscalation bool   `json:"noEscalation"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return 0, nil, core.InvalidInput("invalid_json", err.Error())
@@ -361,6 +369,7 @@ func (s *DaemonServer) handleCreateTask(w http.ResponseWriter, r *http.Request, 
 		LocalText:  req.LocalText,
 		BareTarget: req.BareTarget,
 		OutputDir:  req.OutputDir,
+		Model:      req.Model, NoEscalation: req.NoEscalation,
 	}
 
 	if req.Async {
@@ -411,13 +420,27 @@ func (s *DaemonServer) handleGetTask(w http.ResponseWriter, r *http.Request) {
 func (s *DaemonServer) handleTaskAction(w http.ResponseWriter, r *http.Request, body []byte) (int, any, error) {
 	id := r.PathValue("id")
 	var req struct {
-		Action          string `json:"action"` // "pause", "cancel", "resume"
-		ExpectedVersion int    `json:"expectedVersion"`
-		RepoRoot        string `json:"repoRoot"`
-		OverrideEngine  string `json:"overrideEngine"`
+		Action           string `json:"action"` // "pause", "cancel", "resume"
+		ExpectedVersion  int    `json:"expectedVersion"`
+		RepoRoot         string `json:"repoRoot"`
+		OverrideEngine   string `json:"overrideEngine"`
+		Model            string `json:"model"`
+		ApproveModel     bool   `json:"approveModel"`
+		RoutingPolicy    string `json:"routingPolicy"`
+		RunID            string `json:"runId"`
+		ConfirmedStopped bool   `json:"confirmedStopped"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return 0, nil, core.InvalidInput("invalid_json", err.Error())
+	}
+	if req.Action == "reconcileInference" {
+		if !req.ConfirmedStopped {
+			return 0, nil, core.AuthDenied("inference_confirmation_required", "confirm that the provider request has stopped")
+		}
+		if err := s.svc.ReconcileInference(r.Context(), id, req.RunID, actorFromRequest(r)); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string]string{"reconciledRun": req.RunID}, nil
 	}
 	t, err := s.svc.Store().GetTask(r.Context(), id)
 	if err != nil {
@@ -428,6 +451,9 @@ func (s *DaemonServer) handleTaskAction(w http.ResponseWriter, r *http.Request, 
 	}
 
 	switch req.Action {
+	case "refreshReview":
+		result, err := s.svc.RefreshReview(r.Context(), id)
+		return http.StatusOK, result, err
 	case "pause":
 		if err := s.svc.Store().UpdateTaskState(r.Context(), id, t.Version, core.TaskPaused, t.CheckpointJSON); err != nil {
 			return 0, nil, err
@@ -445,7 +471,8 @@ func (s *DaemonServer) handleTaskAction(w http.ResponseWriter, r *http.Request, 
 			RepoRoot:       req.RepoRoot,
 			TaskID:         id,
 			OverrideEngine: req.OverrideEngine,
-			Actor:          actorFromRequest(r),
+			Model:          req.Model, ApproveModel: req.ApproveModel, RoutingPolicy: req.RoutingPolicy,
+			Actor: actorFromRequest(r),
 		})
 		if err != nil {
 			return 0, nil, err

@@ -45,3 +45,18 @@ func TestCLIVersionFlag(t *testing.T) {
 		t.Fatalf("expected version JSON with os/arch, got %q err=%v", out.String(), err)
 	}
 }
+
+func TestCLIRoutingRegistryPreservesSingleEngineMode(t *testing.T) {
+	t.Setenv("MAINTAINER_HOME", filepath.Join(t.TempDir(), "home"))
+	var stdout, stderr bytes.Buffer
+	if code := RunCLI(context.Background(), []string{"models", "list", "--json"}, &stdout, &stderr); code != core.ExitOK {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	var info struct {
+		RoutingDigest string `json:"routingDigest"`
+		Models        []any  `json:"models"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &info); err != nil || info.RoutingDigest != "" || info.Models == nil || len(info.Models) != 0 {
+		t.Fatalf("unexpected registry: %s (%v)", stdout.String(), err)
+	}
+}

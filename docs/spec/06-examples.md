@@ -10,6 +10,7 @@ These are illustrative fixtures. The names, revisions, usage and measurements ar
 - [Adapter event stream](#adapter-event-stream)
 - [Review-ready evidence](#review-ready-evidence)
 - [Inconclusive draft](#inconclusive-draft)
+- [Model routing examples](#model-routing-examples)
 
 ## Connected GitHub daemon
 
@@ -180,6 +181,360 @@ The original intermittent symptom has not been reproduced. Keep this proposal in
     "Intermittent duplicate could not be reproduced. Unit suite passed. A production-like worker configuration is unavailable."
   ]
 }
+```
+
+## Model routing examples
+
+These examples extend the existing engine bindings with the proposed operator-owned
+[routing contract](07-schemas.md#installation-model-routing). They are validated as
+design fixtures and load through the Go policy parser. Endpoint hosts,
+model IDs, credential references, prices and repository identities stand for values
+supplied by the operator.
+
+### Beginner with one model
+
+Use the [existing one-engine disconnected manifest](#disconnected-local-execution)
+with the `local-worker` binding from the [operating guide](../OPERATING-GUIDE.md#quick-start-local-disconnected-mode).
+A connected installation can likewise use the existing `codex` binding and
+[connected manifest](#connected-github-daemon). Omit `model-routing.yaml` in both cases.
+
+### Cost-conscious escalation
+
+The economical route gets two attempts in the cycle before a verified reasoning failure can select the more capable route. Rates are illustrative operator values in integer micro-USD per million tokens.
+
+`examples/routing/cost-conscious.yaml`
+
+```yaml
+version: 1
+providers:
+  hosted:
+    adapter: openai-compatible
+    endpointURL: https://inference.example/v1
+    destination: cloud
+    dataClasses:
+    - repository
+    authRef: secret:hosted-inference
+models:
+  economical:
+    provider: hosted
+    modelId: account-fast
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 32768
+    pricingMicrosUSDPerMillionTokens:
+      input: 250000
+      output: 1000000
+  advanced:
+    provider: hosted
+    modelId: account-reasoning
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 65536
+    pricingMicrosUSDPerMillionTokens:
+      input: 2000000
+      output: 8000000
+profiles:
+  default:
+  - economical
+  escalation:
+  - advanced
+routing:
+  defaultProfile: default
+  escalation:
+    maxTotalAttempts: 4
+    maxDepth: 1
+    cooldownSeconds: 30
+    tiers:
+    - fromProfile: default
+      profile: escalation
+      afterAttempts: 2
+      'on':
+      - reasoning-failure
+privacy:
+  mode: cloud-only
+  allowedProviders:
+  - hosted
+  allowCloud: true
+  allowCloudEscalation: true
+budget:
+  taskCostMicrosUSD: 2000000
+  installationCostMicrosUSD: 20000000
+```
+
+### Separate implementation and review providers
+
+Implementation uses a private endpoint. Model-assisted review uses an explicitly authorized cloud endpoint. The independent verifier still determines evidence grade.
+
+`examples/routing/separate-review.yaml`
+
+```yaml
+version: 1
+providers:
+  engineering:
+    adapter: openai-compatible
+    endpointURL: https://inference.corp.example/v1
+    destination: private
+    dataClasses:
+    - repository
+    authRef: secret:engineering
+  review-hosted:
+    adapter: openai-compatible
+    endpointURL: https://inference.example/v1
+    destination: cloud
+    dataClasses:
+    - repository
+    authRef: secret:hosted-inference
+models:
+  coder:
+    provider: engineering
+    modelId: team-coder
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 32768
+  reviewer:
+    provider: review-hosted
+    modelId: review-model
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 32768
+    pricingMicrosUSDPerMillionTokens:
+      input: 1000000
+      output: 4000000
+profiles:
+  implementation:
+  - coder
+  review:
+  - reviewer
+routing:
+  defaultProfile: implementation
+  rules:
+  - match:
+      taskType: review
+    profile: review
+privacy:
+  mode: hybrid
+  allowedProviders:
+  - engineering
+  - review-hosted
+  allowCloud: true
+budget:
+  taskInputTokens: 200000
+  taskOutputTokens: 24000
+  taskSeconds: 1800
+```
+
+### Disconnected DGX Spark target
+
+Preload both models, the compatible serving endpoint, engine and test environment. This example assumes an on-host endpoint serving both identifiers.
+
+`examples/routing/offline-spark.yaml`
+
+```yaml
+version: 1
+providers:
+  on-host:
+    adapter: openai-compatible
+    endpointURL: http://127.0.0.1:8000/v1
+    destination: local
+    dataClasses:
+    - repository
+models:
+  fast:
+    provider: on-host
+    modelId: preloaded-fast
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 32768
+    estimatedLocalComputeUnits: 1
+  deep:
+    provider: on-host
+    modelId: preloaded-deep
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 65536
+    estimatedLocalComputeUnits: 4
+profiles:
+  routine:
+  - fast
+  reasoning:
+  - deep
+routing:
+  defaultProfile: routine
+  rules:
+  - match:
+      taskType: architecture
+    profile: reasoning
+  escalation:
+    maxTotalAttempts: 4
+    maxDepth: 1
+    cooldownSeconds: 30
+    tiers:
+    - fromProfile: routine
+      profile: reasoning
+      afterAttempts: 1
+      'on':
+      - context-exhausted
+privacy:
+  mode: local-only
+  allowedProviders:
+  - on-host
+budget:
+  taskSeconds: 1800
+  maxConcurrentInference: 1
+```
+
+### Hybrid with authorized cloud escalation
+
+Routine work stays on-host. A typed verification failure after two attempts can request approval for a cloud tier. This example assumes the parent policy grants the data transfer and the local route has a verified zero external billing bound.
+
+`examples/routing/hybrid.yaml`
+
+```yaml
+version: 1
+providers:
+  on-host:
+    adapter: openai-compatible
+    endpointURL: http://127.0.0.1:8000/v1
+    destination: local
+    dataClasses:
+    - repository
+  hosted:
+    adapter: openai-compatible
+    endpointURL: https://inference.example/v1
+    destination: cloud
+    dataClasses:
+    - repository
+    authRef: secret:hosted-inference
+models:
+  fast:
+    provider: on-host
+    modelId: preloaded-fast
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 32768
+    pricingMicrosUSDPerMillionTokens:
+      input: 0
+      output: 0
+  advanced:
+    provider: hosted
+    modelId: account-reasoning
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 65536
+    pricingMicrosUSDPerMillionTokens:
+      input: 2000000
+      output: 8000000
+profiles:
+  routine:
+  - fast
+  escalation:
+  - advanced
+routing:
+  defaultProfile: routine
+  escalation:
+    maxTotalAttempts: 4
+    maxDepth: 1
+    cooldownSeconds: 30
+    tiers:
+    - fromProfile: routine
+      profile: escalation
+      afterAttempts: 2
+      'on':
+      - verification-failure
+      requireApproval: true
+privacy:
+  mode: local-preferred
+  allowedProviders:
+  - on-host
+  - hosted
+  allowCloud: true
+  allowCloudEscalation: true
+budget:
+  taskCostMicrosUSD: 2000000
+  onExhaustion: require-approval
+```
+
+### Enterprise private inference
+
+The restricted model always requires approval. Provider data and region declarations are enforced against the grant. Daily and monthly limits illustrate Phase 2 controls.
+
+`examples/routing/enterprise-private.yaml`
+
+```yaml
+version: 1
+providers:
+  private-ai:
+    adapter: openai-compatible
+    endpointURL: https://inference.corp.example/v1
+    destination: private
+    dataClasses:
+    - repository
+    - internal
+    - restricted
+    authRef: secret:private-inference
+    regions:
+    - eu-private
+    maxConcurrentInference: 2
+models:
+  standard:
+    provider: private-ai
+    modelId: enterprise-standard
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 32768
+    pricingMicrosUSDPerMillionTokens:
+      input: 200000
+      output: 800000
+  restricted:
+    provider: private-ai
+    modelId: enterprise-reasoning
+    capabilities:
+    - tool-calling
+    - structured-output
+    contextTokens: 65536
+    requireApproval: true
+    pricingMicrosUSDPerMillionTokens:
+      input: 2000000
+      output: 8000000
+profiles:
+  standard:
+  - standard
+  restricted:
+  - restricted
+routing:
+  defaultProfile: standard
+  rules:
+  - match:
+      repository: billing-service
+      risk: high
+    profile: restricted
+privacy:
+  mode: private-network-only
+  allowedProviders:
+  - private-ai
+  allowedRegions:
+  - eu-private
+scopes:
+- repository: billing-service
+  maintainer: billing
+  budget:
+    taskCostMicrosUSD: 1000000
+    maxConcurrentInference: 1
+budget:
+  taskCostMicrosUSD: 2000000
+  dailyCostMicrosUSD: 20000000
+  monthlyCostMicrosUSD: 300000000
+  maxConcurrentInference: 2
+  onExhaustion: stop
 ```
 
 ---

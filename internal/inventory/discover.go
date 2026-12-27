@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/RavaniRoshan/maintai/internal/core"
@@ -53,18 +54,29 @@ type DiscoveryReport struct {
 
 // PlanProposal is a deterministic preview of repository registration and capability bindings.
 type PlanProposal struct {
-	PlanID            string   `json:"planId"`
-	RepoID            string   `json:"repoId"`
-	BaseRev           string   `json:"baseRev"`
-	ConfigDigest      string   `json:"configDigest"`
-	ActiveGeneration  int      `json:"activeGeneration"`
-	NextGeneration    int      `json:"nextGeneration"`
-	Agents            []string `json:"agents"`
-	WritePaths        []string `json:"writePaths"`
-	Checks            []string `json:"checks"`
-	ModelDestinations []string `json:"modelDestinations"`
-	Blockers          []string `json:"blockers"`
-	Ready             bool     `json:"ready"`
+	RoutingDigest     string           `json:"routingDigest,omitempty"`
+	Routes            []RoutingPreview `json:"routes,omitempty"`
+	PlanID            string           `json:"planId"`
+	RepoID            string           `json:"repoId"`
+	BaseRev           string           `json:"baseRev"`
+	ConfigDigest      string           `json:"configDigest"`
+	ActiveGeneration  int              `json:"activeGeneration"`
+	NextGeneration    int              `json:"nextGeneration"`
+	Agents            []string         `json:"agents"`
+	WritePaths        []string         `json:"writePaths"`
+	Checks            []string         `json:"checks"`
+	ModelDestinations []string         `json:"modelDestinations"`
+	Blockers          []string         `json:"blockers"`
+	Ready             bool             `json:"ready"`
+}
+
+type RoutingPreview struct {
+	Profile     string               `json:"profile"`
+	Model       string               `json:"model"`
+	Provider    string               `json:"provider"`
+	Destination string               `json:"destination"`
+	Approval    bool                 `json:"approval"`
+	Pricing     *policy.RoutingPrice `json:"pricingMicrosUSDPerMillionTokens"`
 }
 
 var safeNameRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -392,11 +404,23 @@ func evaluateCapabilities(stack, inferredCheck string, missingDeps []string, m c
 		caps = append(caps, CapabilityStatus{Name: "profile:" + stack, Status: "inferred", Detail: "detected check profile " + inferredCheck})
 	}
 
+	hasSandbox := false
 	if _, err := exec.LookPath("bwrap"); err == nil {
 		caps = append(caps, CapabilityStatus{Name: "sandbox:bwrap", Status: "available", Detail: "bubblewrap namespace isolation detected"})
-	} else if _, err := exec.LookPath("podman"); err == nil {
+		hasSandbox = true
+	}
+	if _, err := exec.LookPath("podman"); err == nil {
 		caps = append(caps, CapabilityStatus{Name: "sandbox:podman", Status: "available", Detail: "podman rootless runtime detected"})
-	} else {
+		hasSandbox = true
+	}
+	if _, err := os.Stat("/usr/bin/docker"); err == nil {
+		caps = append(caps, CapabilityStatus{Name: "sandbox:docker", Status: "available", Detail: "docker runtime detected"})
+		hasSandbox = true
+	} else if _, err := exec.LookPath("docker"); err == nil {
+		caps = append(caps, CapabilityStatus{Name: "sandbox:docker", Status: "available", Detail: "docker CLI detected"})
+		hasSandbox = true
+	}
+	if !hasSandbox {
 		caps = append(caps, CapabilityStatus{Name: "sandbox", Status: "blocked", Detail: "no supported isolation binary (bwrap/podman/docker) found"})
 		blockers = append(blockers, "missing sandbox runtime (bwrap/podman/docker)")
 	}
@@ -460,6 +484,33 @@ func sanitizeName(raw string) string {
 func buildPlanProposal(repoID, baseRev string, m core.Manifest, manifestYAML string, activeGen int, blockers []string, inst policy.InstallationConfig) PlanProposal {
 	cfgSum := sha256.Sum256([]byte(manifestYAML))
 	cfgDigest := hex.EncodeToString(cfgSum[:])
+	var routingDigest string
+	var routes []RoutingPreview
+	if inst.Routing != nil {
+		routingDigest = inst.Routing.Digest
+		sum := sha256.Sum256([]byte(cfgDigest + ":" + routingDigest))
+		cfgDigest = hex.EncodeToString(sum[:])
+		profiles := make([]string, 0, len(inst.Routing.Profiles))
+		for name := range inst.Routing.Profiles {
+			profiles = append(profiles, name)
+		}
+		sort.Strings(profiles)
+		for _, profile := range profiles {
+			for _, name := range inst.Routing.Profiles[profile] {
+				model := inst.Routing.Models[name]
+				provider := inst.Routing.Providers[model.Provider]
+				approval := model.RequireApproval
+				if esc := inst.Routing.Routing.Escalation; esc != nil {
+					for _, tier := range esc.Tiers {
+						if tier.Profile == profile && tier.RequireApproval {
+							approval = true
+						}
+					}
+				}
+				routes = append(routes, RoutingPreview{Profile: profile, Model: name, Provider: model.Provider, Destination: provider.Destination, Approval: approval, Pricing: model.Pricing})
+			}
+		}
+	}
 
 	var agents, writePaths, checks, dests []string
 	seenWP := map[string]struct{}{}
@@ -512,6 +563,7 @@ func buildPlanProposal(repoID, baseRev string, m core.Manifest, manifestYAML str
 	planSum := sha256.Sum256(seedBytes)
 
 	return PlanProposal{
+		RoutingDigest: routingDigest, Routes: routes,
 		PlanID:            "plan_" + hex.EncodeToString(planSum[:8]),
 		RepoID:            repoID,
 		BaseRev:           baseRev,
@@ -525,4 +577,42 @@ func buildPlanProposal(repoID, baseRev string, m core.Manifest, manifestYAML str
 		Blockers:          blockers,
 		Ready:             len(blockers) == 0,
 	}
+}
+
+// ScopedContextBytes estimates prompt source size from the committed tree.
+func ScopedContextBytes(ctx context.Context, root, base string, allowed, protected []string) (int64, error) {
+	raw, err := runSafeGitBytes(ctx, root, "ls-tree", "-r", "-l", "-z", base, "--")
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, entry := range bytes.Split(raw, []byte{0}) {
+		meta, path, ok := strings.Cut(string(entry), "\t")
+		if !ok || !policy.IsPathAllowed(path, allowed, protected) {
+			continue
+		}
+		hidden := false
+		for _, segment := range strings.Split(path, "/") {
+			if strings.HasPrefix(segment, ".") {
+				hidden = true
+				break
+			}
+		}
+		if hidden {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) != 4 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
+			continue
+		}
+		size, err := strconv.ParseInt(fields[3], 10, 64)
+		if err != nil {
+			return 0, err
+		}
+		if size > 32<<10 || total+size > 128<<10 {
+			return 0, core.ResourceLimit("routing_source_limit", "scoped source exceeds the bounded inference payload")
+		}
+		total += size + int64(len(path)) + 16
+	}
+	return total, nil
 }
