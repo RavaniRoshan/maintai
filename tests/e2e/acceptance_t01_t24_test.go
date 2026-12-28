@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,6 +109,14 @@ maxLimits:
 maxCostMicrosUSD: 10000
 trustedActors:
   - "local:shiva"
+` + func() string {
+		var extra strings.Builder
+		if u := strings.TrimSpace(os.Getenv("USER")); u != "" && u != "shiva" {
+			extra.WriteString(`  - "local:` + u + "\"\n")
+		}
+		extra.WriteString(fmt.Sprintf("  - \"local:uid:%d\"\n", os.Getuid()))
+		return extra.String()
+	}() + `
 `
 	_ = os.MkdirAll(homeDir, 0o700)
 	if err := os.WriteFile(filepath.Join(homeDir, "installation.yaml"), []byte(cfg), 0o600); err != nil {
