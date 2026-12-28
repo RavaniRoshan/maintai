@@ -12,6 +12,10 @@ This tutorial walks through a complete disconnected repair (`init -> validate ->
 - `bwrap` (bubblewrap) or rootless `podman` / `docker`
 - Python `pytest` (if verifying the sample `orders-py` fixture)
 
+:::tip[Ubuntu 24.04 AppArmor user-namespace restriction]
+If `bwrap --unshare-net` reports `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` on Ubuntu 24.04+, enable unprivileged user namespaces via an AppArmor `bwrap` profile or `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+:::
+
 ## 1. Build the static binary
 
 ```sh
