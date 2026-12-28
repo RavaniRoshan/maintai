@@ -516,3 +516,29 @@ func TestWriteTextCandidateChecksEntireEditScopeBeforeWriting(t *testing.T) {
 		t.Fatalf("partial edit was written: %v", err)
 	}
 }
+
+func TestToolchainROPathsForOptHostedToolcacheAndCustomGoRoot(t *testing.T) {
+	paths := toolchainROPaths(
+		"/opt/hostedtoolcache/go/1.27.2/x64/bin:/opt/hostedtoolcache/node/24.1.0/x64/bin:/home/runner/.nvm/versions/node/v24/bin:/usr/bin",
+		"/home/runner",
+		"/opt/hostedtoolcache/go/1.27.2/x64",
+	)
+	want := map[string]bool{
+		"/opt/hostedtoolcache/go/1.27.2/x64":   false,
+		"/opt/hostedtoolcache/node/24.1.0/x64": false,
+		"/home/runner/.nvm/versions/node/v24":  false,
+	}
+	for _, p := range paths {
+		if _, ok := want[p]; ok {
+			want[p] = true
+		}
+		if p == "/opt" || p == "/home/runner" || p == "/usr" {
+			t.Fatalf("unexpected broad root bind path %q in %v", p, paths)
+		}
+	}
+	for k, seen := range want {
+		if !seen {
+			t.Fatalf("expected toolchain path %q in %v", k, paths)
+		}
+	}
+}

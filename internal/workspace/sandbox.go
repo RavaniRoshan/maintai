@@ -216,7 +216,8 @@ func buildBwrapArgs(spec SandboxSpec, netPolicy string, argv []string) ([]string
 			args = append(args, "--ro-bind", abs, abs)
 		}
 	}
-	if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
+	hostHome, _ := os.UserHomeDir()
+	if hostHome != "" {
 		localBase := filepath.Join(hostHome, ".local")
 		for _, sub := range []string{"bin", "lib"} {
 			p := filepath.Join(localBase, sub)
@@ -225,16 +226,10 @@ func buildBwrapArgs(spec SandboxSpec, netPolicy string, argv []string) ([]string
 				pythonUserBase = localBase
 			}
 		}
-		// Bind explicitly configured toolchain bin/lib dirs on PATH (e.g. .nvm, .volta, .cargo)
-		for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
-			if !strings.HasPrefix(entry, hostHome+string(filepath.Separator)) {
-				continue
-			}
-			rel, _ := filepath.Rel(hostHome, entry)
-			if strings.HasPrefix(rel, ".nvm/") || strings.HasPrefix(rel, ".volta/") || strings.HasPrefix(rel, ".asdf/") || strings.HasPrefix(rel, "go/") {
-				bindROOnce(filepath.Dir(entry))
-			}
-		}
+	}
+	goRoot := hostGoRoot()
+	for _, tp := range toolchainROPaths(os.Getenv("PATH"), hostHome, goRoot) {
+		bindROOnce(tp)
 	}
 	bindROOnce("/home/linuxbrew")
 
@@ -310,6 +305,74 @@ func buildContainerArgs(backend string, spec SandboxSpec, netPolicy string, argv
 	return args, os.Environ()
 }
 
+func hostGoRoot() string {
+	if gr := strings.TrimSpace(os.Getenv("GOROOT")); gr != "" {
+		return gr
+	}
+	if goBin, err := exec.LookPath("go"); err == nil {
+		if resolved, rErr := filepath.EvalSymlinks(goBin); rErr == nil {
+			goBin = resolved
+		}
+		// Resolved .../bin/go -> parent is bin, grandparent is GOROOT.
+		root := filepath.Dir(filepath.Dir(goBin))
+		if root != "/" && root != "." {
+			return root
+		}
+	}
+	return ""
+}
+
+func toolchainROPaths(pathEnv, hostHome, goRoot string) []string {
+	var paths []string
+	seen := make(map[string]struct{})
+	add := func(p string) {
+		p = filepath.Clean(strings.TrimSpace(p))
+		if p == "" || p == "/" || p == "." {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		paths = append(paths, p)
+	}
+
+	for _, entry := range filepath.SplitList(pathEnv) {
+		clean := filepath.Clean(entry)
+		if hostHome != "" && strings.HasPrefix(clean, filepath.Clean(hostHome)+string(filepath.Separator)) {
+			rel, _ := filepath.Rel(hostHome, clean)
+			if strings.HasPrefix(rel, ".nvm/") || strings.HasPrefix(rel, ".volta/") || strings.HasPrefix(rel, ".asdf/") || strings.HasPrefix(rel, "go/") || rel == "go" || strings.HasPrefix(rel, "go-sdk/") {
+				dir := filepath.Dir(clean)
+				if dir != filepath.Clean(hostHome) {
+					add(dir)
+				}
+			}
+		}
+		// Allow managed toolchains installed under /opt/* (e.g. GitHub Actions /opt/hostedtoolcache/go/.../x64/bin).
+		if strings.HasPrefix(clean, "/opt/") {
+			parent := filepath.Dir(clean)
+			if parent != "/opt" {
+				add(parent)
+			}
+		}
+	}
+
+	if goRoot != "" {
+		gr := filepath.Clean(goRoot)
+		if !strings.HasPrefix(gr, "/usr/") && gr != "/usr" && !strings.HasPrefix(gr, "/bin/") && !strings.HasPrefix(gr, "/lib/") {
+			add(gr)
+			if resolved, err := filepath.EvalSymlinks(gr); err == nil && resolved != "" {
+				resClean := filepath.Clean(resolved)
+				if !strings.HasPrefix(resClean, "/usr/") && resClean != "/usr" {
+					add(resClean)
+				}
+			}
+		}
+	}
+	return paths
+}
+
+// sanitizedEnvMap builds a minimal deterministic environment for sandboxes.
 func sanitizedEnvMap(extra map[string]string, homeDir, pythonUserBase string) map[string]string {
 	pathVal := "/usr/local/bin:/usr/bin:/bin"
 	if p := os.Getenv("PATH"); p != "" {
