@@ -24,3 +24,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 node_modules/
+
+# Astro Starlight docs build artifacts
+site/.astro/
+site/dist/
+site/node_modules/

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="480" height="330" viewBox="0 0 480 330"
+     role="img" aria-labelledby="ec-title ec-desc">
+  <title id="ec-title">Counterfactual Verification Evidence Card</title>
+  <desc id="ec-desc">Independent verifier checks B+T expected failure before B+P+T passing to grade V3 ready.</desc>
+
+  <rect width="480" height="330" rx="18" fill="#0B0F14"/>
+  <rect x="1" y="1" width="478" height="328" rx="17" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <text x="28" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700" fill="#94A3B8" letter-spacing="1">
+    INDEPENDENT VERIFIER
+  </text>
+  <rect x="368" y="22" width="84" height="30" rx="7" fill="#0F291E" stroke="#22C55E" stroke-width="1.5"/>
+  <text x="383" y="43" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#22C55E">
+    READY
+  </text>
+
+  <line x1="28" y1="68" x2="452" y2="68" stroke="#1E293B" stroke-width="1.5"/>
+
+  <rect x="28" y="88" width="424" height="62" rx="10" fill="#111822" stroke="#243040" stroke-width="1.5"/>
+  <circle cx="52" cy="119" r="7" fill="#F59E0B"/>
+  <text x="72" y="114" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#F8FAFC">
+    B + T · Base + Witness
+  </text>
+  <text x="72" y="137" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#F59E0B">
+    status: expected-failure
+  </text>
+
+  <rect x="28" y="166" width="424" height="62" rx="10" fill="#111822" stroke="#22C55E" stroke-width="1.5"/>
+  <circle cx="52" cy="197" r="7" fill="#22C55E"/>
+  <text x="72" y="192" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#F8FAFC">
+    B + P + T · Candidate
+  </text>
+  <text x="72" y="215" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#22C55E">
+    status: pass · network=none
+  </text>
+
+  <line x1="28" y1="248" x2="452" y2="248" stroke="#1E293B" stroke-width="1.5"/>
+
+  <text x="28" y="290" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" font-weight="700" fill="#38BDF8">
+    "grade": "V3" · "suiteIntact": true
+  </text>
+</svg>

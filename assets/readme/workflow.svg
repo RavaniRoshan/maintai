@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="330" viewBox="0 0 1200 330"
+     role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">Maintainer Agents Security and Verification Pipeline</title>
+  <desc id="wf-desc">Four isolated runtime stages separating untrusted intake and sandboxed agent execution from counterfactual verification and guarded PR publication.</desc>
+
+  <rect width="1200" height="330" rx="20" fill="#0B0F14"/>
+  <rect x="1" y="1" width="1198" height="328" rx="19" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Section Eyebrow -->
+  <text x="48" y="46" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" fill="#94A3B8" letter-spacing="1">
+    EXECUTION &amp; TRUST BOUNDARY ARCHITECTURE
+  </text>
+
+  <!-- Stage 1 -->
+  <g transform="translate(44 76)">
+    <rect x="0" y="0" width="252" height="210" rx="14" fill="#111822" stroke="#243040" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" fill="#38BDF8">1 · INTAKE &amp; POLICY</text>
+    <line x1="20" y1="50" x2="232" y2="50" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#F8FAFC">Authorized Grants</text>
+    <text x="20" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">Trusted actor &amp; label</text>
+    <text x="20" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">Plan + writePaths lock</text>
+    <text x="20" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#CBD5E1">No repo scripts</text>
+  </g>
+
+  <path d="M300 181 H328 M320 173 L330 181 L320 189" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 2 -->
+  <g transform="translate(334 76)">
+    <rect x="0" y="0" width="252" height="210" rx="14" fill="#111822" stroke="#243040" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" fill="#F59E0B">2 · SANDBOX ENGINE</text>
+    <line x1="20" y1="50" x2="232" y2="50" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#F8FAFC">Isolated Worktree</text>
+    <text x="20" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">bwrap / podman / docker</text>
+    <text x="20" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">Zero host credentials</text>
+    <text x="20" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#CBD5E1">Patch P + Test T</text>
+  </g>
+
+  <path d="M590 181 H618 M610 173 L620 181 L610 189" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 3 -->
+  <g transform="translate(624 76)">
+    <rect x="0" y="0" width="252" height="210" rx="14" fill="#111822" stroke="#22C55E" stroke-width="1.8"/>
+    <text x="20" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" fill="#22C55E">3 · VERIFIER GATE</text>
+    <line x1="20" y1="50" x2="232" y2="50" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#F8FAFC">Counterfactual V3</text>
+    <text x="20" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">B + T fails as bug</text>
+    <text x="20" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">B + P + T passes clean</text>
+    <text x="20" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#22C55E">network=none</text>
+  </g>
+
+  <path d="M880 181 H908 M900 173 L910 181 L900 189" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 4 -->
+  <g transform="translate(914 76)">
+    <rect x="0" y="0" width="242" height="210" rx="14" fill="#111822" stroke="#243040" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" fill="#E2E8F0">4 · DELIVERY</text>
+    <line x1="20" y1="50" x2="222" y2="50" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#F8FAFC">Guarded Outbox</text>
+    <text x="20" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">Expected-head PR</text>
+    <text x="20" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94A3B8">Or local patch.diff</text>
+    <text x="20" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#CBD5E1">evidence.json + log</text>
+  </g>
+</svg>

@@ -1,0 +1,44 @@
+---
+title: Maintainer Agents
+description: Open-source, self-hostable runtime that turns authorized bug reports into independently verified pull requests or offline patch bundles.
+template: splash
+hero:
+  tagline: Turn authorized bug reports into independently verified pull requests or local patch bundles — without trusting agent claims or exposing host credentials.
+  image:
+    file: ../../assets/evidence-card.svg
+    alt: Independent verifier checks B+T expected-failure and B+P+T pass under network=none before marking grade V3 ready
+  actions:
+    - text: Quickstart Tutorial
+      link: /maintai/tutorials/first-local-fix/
+      icon: right-arrow
+    - text: CLI Reference
+      link: /maintai/reference/cli/
+      icon: open-book
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import workflowImg from '../../assets/workflow.svg';
+
+<img src={workflowImg.src} alt="Four-stage Maintainer Agents security pipeline: Intake and Policy, Sandbox Engine, Counterfactual Verifier, and Guarded Outbox" style="width:100%;height:auto;border-radius:14px;margin-bottom:2rem;" />
+
+## Documentation by Workflow (Diátaxis)
+
+<CardGrid>
+  <Card title="Tutorials" icon="rocket">
+    Walk through building the static Go binary, initializing a repository read-only, and running your first verified local or Ollama-backed repair.
+    <br /><a href="/maintai/tutorials/first-local-fix/">Start your first local fix →</a>
+  </Card>
+  <Card title="How-To Guides" icon="setting">
+    Configure scoped GitHub App authentication, adaptive multi-model routing, rootless Podman/Docker isolation, offline kits, and backups.
+    <br /><a href="/maintai/guides/github-app-setup/">Connect a GitHub App →</a>
+  </Card>
+  <Card title="Architecture & Proofs" icon="approve-check">
+    Understand the modular monolith packages, strict unidirectional dependencies, `V0–V4` counterfactual verification, and the untrusted-repo security model.
+    <br /><a href="/maintai/explanation/counterfactual-verification/">Read verification design →</a>
+  </Card>
+  <Card title="CLI & Schema Reference" icon="document">
+    Look up all 18 subcommands, exit codes, `.maintainer/maintainer.yaml`, `installation.yaml`, and Draft 2020-12 contract schemas.
+    <br /><a href="/maintai/reference/cli/">Explore CLI reference →</a>
+  </Card>
+</CardGrid>
