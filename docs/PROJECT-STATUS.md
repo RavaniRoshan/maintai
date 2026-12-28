@@ -1,6 +1,6 @@
 # Project Status
 
-**Current Milestone:** M3 baseline software, amd64 Podman/Docker qualification, and unassisted live local Ollama V3 repair complete. Hosted endpoint, live GitHub pilot, and ARM64 hardware remain open.
+**Current Milestone:** M3 software, `T01`–`T39` routing acceptance, `amd64` Podman/Docker, unassisted Ollama V3, and live GitHub App sandbox E2E complete. Hosted API credentials, ARM64 hardware, and 25-case external pilot remain open.
 **Target Architecture:** Go modular monolith (`cmd/maintainer` + `internal/*`), SQLite (`modernc.org/sqlite`), Draft 2020-12 contracts (`contracts/`), isolated worktrees + `bwrap`/`podman`/`docker` sandboxes, Unix domain socket daemon (`SO_PEERCRED`).
 
 ## Backlog & Hardening Status (B01–B18 + §34)
@@ -9,8 +9,8 @@
 | --- | --- | --- | --- |
 | B01–B10 | Vertical slice | Done (Fixture) | `orders-py` (+ held-out oracle), `dirty-py`, `broken-import`, `calc-go`, `calc-node`, `bwrap`, outbox/PR reconciliation. Live pilot remains open in `docs/spec/05-pilot-worksheet.md`. |
 | B11 | Service | Done | Owner-only Unix socket (`SO_PEERCRED`, Linux `UNIX_PATH_MAX` compact fallback + symlink, `flock`), `sync.Once` idempotent `Shutdown` + `<-srv.Done()` background exit, `daemon.log` capture, §25 HTTP/JSON API, idempotency replay/409, background `RunScheduleTick`, subprocess `--async` daemon CLI (`T13`). |
-| B12 | Intake | Done | Conditional `HTTPGitHubClient`, `401`/`403` `ExitAuthDenied`, `Apply` `scheduleUTC`, `Solve <issue>` + `PollGitHubOnce` (`persistDiscovery` repo upsert), UTC cron catch-up (`T05`–`T08`). |
-| B13 | Review | Verified on fixtures | Expected-head branch push, durable in-review state, exact-head review and CI intake, scoped manual revision and terminal closure. A mock GitHub repository fixture verified the same PR received a second V3 candidate. Live GitHub App qualification remains open. |
+| B12 | Intake | Done (Live Sandbox App + Mock Verified) | Conditional `HTTPGitHubClient`, `401`/`403` `ExitAuthDenied`, transient fetch retry & investigation-to-fix grant upgrade (`TestGitHubPollRetriesIssueFetchAndUpgradesInvestigationGrant`), native RS256 GitHub App token provider (`internal/sources/app_auth.go`), `Apply` `scheduleUTC`, live poll + `Solve <issue>` on `RavaniRoshan/maintai-sandbox-orders`, UTC cron catch-up (`T05`–`T08`). |
+| B13 | Review | Done (Live Sandbox PR + Mock Verified) | Expected-head guarded branch push (`--force-with-lease`), live GitHub PR publication + `RefreshReview` on `RavaniRoshan/maintai-sandbox-orders`, exact-head review and CI intake, scoped manual revision and terminal closure on fixtures (`T12`). |
 | B14 | Coordination | Done | Sorted `path_locks`, atomic `ReserveBudget` + `ReleaseReservation` pre-flight safety, base-drift evidence invalidation, restart crash recovery. |
 | B15 | Context | Done | `executeTaskPipeline` enforces `VerifySkillTrust` before budget reservation, injects `.maintainer/knowledge/` + scoped `Untrusted: true` observations (`T20`–`T22`), and records redacted post-run observations. |
 | B16 | Portability | Done | `ResumeTask` cross-engine checkpoint replay (`T19`) + Go & Node counterfactual verification profiles. |
@@ -36,9 +36,10 @@ and passed the held-out B01 external oracle across repeated `-race` runs.
 The hosted synthetic probe requires an authorized endpoint and credential. Live `CodexAdapter`
 investigation with `codex exec --oss --local-provider ollama -m qwen2.5-coder:3b` inside
 `bwrap` succeeds with zero approval warnings, while autonomous multi-step Codex OSS editing
-still awaits a 7B+ tool-calling OSS or OpenAI API model. Full production qualification and
-the complete routing acceptance matrix remain open. External fixed-engine model switching, GPU
-quota enforcement and fleet coordination are also open. Review and allowlisted
+still awaits a 7B+ tool-calling OSS or OpenAI API model. All `T25`–`T39` routing
+acceptance criteria pass in `tests/e2e/acceptance_routing_t25_t39_test.go`, while a
+live hosted API repair, physical ARM64 runtime verification, GPU quota enforcement,
+and the paired human pilot remain open pending external credentials/hardware. Review and allowlisted
 CI feedback now feed model routing when an operator resumes the tracked task.
 
 [R25–R29 design](spec/09-model-routing.md) · [T25–T39 acceptance](spec/04-acceptance-and-release.md#routing-acceptance) · [handoff](SESSION-HANDOFF.md)

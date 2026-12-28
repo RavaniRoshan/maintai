@@ -46,9 +46,10 @@ type GitHubSourceClient interface {
 
 // HTTPGitHubClient implements conditional polling against GitHub REST v3.
 type HTTPGitHubClient struct {
-	baseURL    string
-	token      string
-	httpClient *http.Client
+	baseURL     string
+	token       string
+	tokenSource func(context.Context) (string, error)
+	httpClient  *http.Client
 }
 
 // NewHTTPGitHubClient creates an authenticated GitHub REST intake client.
@@ -66,6 +67,20 @@ func NewHTTPGitHubClient(baseURL, token string, client *http.Client) *HTTPGitHub
 	}
 }
 
+// NewHTTPGitHubClientWithTokenSource creates a GitHub REST intake client backed by short-lived token rotation.
+func NewHTTPGitHubClientWithTokenSource(baseURL string, source func(context.Context) (string, error), client *http.Client) *HTTPGitHubClient {
+	c := NewHTTPGitHubClient(baseURL, "", client)
+	c.tokenSource = source
+	return c
+}
+
+func (c *HTTPGitHubClient) resolveToken(ctx context.Context) (string, error) {
+	if c.tokenSource != nil {
+		return c.tokenSource(ctx)
+	}
+	return c.token, nil
+}
+
 func (c *HTTPGitHubClient) ListIssueEvents(ctx context.Context, repoSlug, etag string) ([]GitHubIssueEvent, string, error) {
 	url := fmt.Sprintf("%s/repos/%s/issues/events", c.baseURL, repoSlug)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -73,8 +88,12 @@ func (c *HTTPGitHubClient) ListIssueEvents(ctx context.Context, repoSlug, etag s
 		return nil, "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	tok, err := c.resolveToken(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
@@ -141,8 +160,12 @@ func (c *HTTPGitHubClient) GetIssue(ctx context.Context, repoSlug string, number
 		return GitHubIssue{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	tok, err := c.resolveToken(ctx)
+	if err != nil {
+		return GitHubIssue{}, err
+	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -238,17 +261,11 @@ func ProcessGitHubPoll(ctx context.Context, st *state.Store, clk core.Clock, cli
 		}
 
 		logicalKey := fmt.Sprintf("%s:%d:%s:%s", ev.EventID, ev.IssueNumber, ev.Event, ev.Label)
-		isNew, err := st.RecordEventIfNew(ctx, state.EventRecord{
-			EventID:    "ev_" + uuid.NewString()[:10],
-			SourceID:   sourceID,
-			LogicalKey: logicalKey,
-			PayloadRef: fmt.Sprintf("issue#%d", ev.IssueNumber),
-			Status:     "processed",
-		})
+		seen, err := st.HasEvent(ctx, sourceID, logicalKey)
 		if err != nil {
 			return sum, err
 		}
-		if !isNew {
+		if seen {
 			continue
 		}
 
@@ -259,86 +276,97 @@ func ProcessGitHubPoll(ctx context.Context, st *state.Store, clk core.Clock, cli
 		case ev.Event == "opened":
 			if sum.TriageTasks >= in.MaxTriagePerDay {
 				sum.IgnoredEvents++
-				continue
-			}
-			iss, err := client.GetIssue(ctx, in.RepoSlug, ev.IssueNumber)
-			if err != nil {
-				return sum, err
-			}
-			snapshot := formatIssueSnapshot(iss)
-			grant := state.GrantRecord{
-				GrantID:       "g_" + uuid.NewString()[:10],
-				RepoID:        in.RepoID,
-				CanonicalKey:  canonicalKey,
-				Actor:         ev.Actor,
-				SourceKind:    "github-triage",
-				IssueSnapshot: snapshot,
-				AllowedPaths:  []string{}, // Investigate only; zero write paths!
-				Permissions:   []string{"investigate"},
-				MaxSeconds:    minInt(in.Policy.Limits.TaskSeconds, 300),
-				MaxAttempts:   1,
-				MaxRevisions:  0,
-				ExpiresAt:     clk.Now().UTC().Add(24 * time.Hour),
-				Validity:      core.GrantActive,
-				PolicyRev:     "1",
-			}
-			task := state.TaskRecord{
-				TaskID:            taskIDFor(canonicalKey),
-				CanonicalKey:      canonicalKey,
-				RepoID:            in.RepoID,
-				AgentName:         in.Policy.Agent.Name,
-				SourceKind:        "github",
-				ObjectiveSnapshot: snapshot,
-				State:             core.TaskInvestigating,
-				GrantID:           grant.GrantID,
-				BaseRev:           in.BaseRev,
-				Version:           1,
-				CheckpointJSON:    `{"step":"investigating","triageOnly":true}`,
-			}
-			if _, created, err := st.CreateOrGetTaskWithGrant(ctx, task, grant); err != nil {
-				return sum, err
-			} else if created {
-				sum.TriageTasks++
+			} else {
+				iss, err := client.GetIssue(ctx, in.RepoSlug, ev.IssueNumber)
+				if err != nil {
+					return sum, err
+				}
+				snapshot := formatIssueSnapshot(iss)
+				grant := state.GrantRecord{
+					GrantID:       "g_" + uuid.NewString()[:10],
+					RepoID:        in.RepoID,
+					CanonicalKey:  canonicalKey,
+					Actor:         ev.Actor,
+					SourceKind:    "github-triage",
+					IssueSnapshot: snapshot,
+					AllowedPaths:  []string{}, // Investigate only; zero write paths!
+					Permissions:   []string{"investigate"},
+					MaxSeconds:    minInt(in.Policy.Limits.TaskSeconds, 300),
+					MaxAttempts:   1,
+					MaxRevisions:  0,
+					ExpiresAt:     clk.Now().UTC().Add(24 * time.Hour),
+					Validity:      core.GrantActive,
+					PolicyRev:     "1",
+				}
+				task := state.TaskRecord{
+					TaskID:            taskIDFor(canonicalKey),
+					CanonicalKey:      canonicalKey,
+					RepoID:            in.RepoID,
+					AgentName:         in.Policy.Agent.Name,
+					SourceKind:        "github",
+					ObjectiveSnapshot: snapshot,
+					State:             core.TaskInvestigating,
+					GrantID:           grant.GrantID,
+					BaseRev:           in.BaseRev,
+					Version:           1,
+					CheckpointJSON:    `{"step":"investigating","triageOnly":true}`,
+				}
+				if _, created, err := st.CreateOrGetTaskWithGrant(ctx, task, grant); err != nil {
+					return sum, err
+				} else if created {
+					sum.TriageTasks++
+				}
 			}
 
 		case ev.Event == "labeled" && (ev.Label == "maintainer:fix" || ev.Label == "maintainer:investigate"):
 			if !isTrusted {
 				// Untrusted actor applying label grants nothing (R06, T06).
 				sum.IgnoredEvents++
-				continue
-			}
-			iss, err := client.GetIssue(ctx, in.RepoSlug, ev.IssueNumber)
-			if err != nil {
-				return sum, err
-			}
-			_, created, upgraded, err := IngestGitHubIssueTask(ctx, st, clk, in.RepoSlug, in.RepoID, in.BaseRev, ev.Actor, in.Policy, iss, ev.Label)
-			if err != nil {
-				return sum, err
-			}
-			if created || upgraded {
-				sum.AuthorizedTasks++
+			} else {
+				iss, err := client.GetIssue(ctx, in.RepoSlug, ev.IssueNumber)
+				if err != nil {
+					return sum, err
+				}
+				_, created, upgraded, err := IngestGitHubIssueTask(ctx, st, clk, in.RepoSlug, in.RepoID, in.BaseRev, ev.Actor, in.Policy, iss, ev.Label)
+				if err != nil {
+					return sum, err
+				}
+				if created || upgraded {
+					sum.AuthorizedTasks++
+				}
 			}
 
 		case ev.Event == "unlabeled" && ev.Label == "maintainer:fix":
 			if !isTrusted {
 				sum.IgnoredEvents++
-				continue
-			}
-			tasks, err := st.ListTasks(ctx, in.RepoID, 200)
-			if err != nil {
-				return sum, err
-			}
-			for _, t := range tasks {
-				if t.CanonicalKey == canonicalKey && t.State != core.TaskTerminal {
-					if err := st.UpdateGrantValidity(ctx, t.GrantID, core.GrantRevoked); err == nil {
-						_ = st.UpdateTaskState(ctx, t.TaskID, t.Version, core.TaskPaused, `{"step":"paused","reason":"label_revoked"}`)
-						sum.RevokedGrants++
+			} else {
+				tasks, err := st.ListTasks(ctx, in.RepoID, 200)
+				if err != nil {
+					return sum, err
+				}
+				for _, t := range tasks {
+					if t.CanonicalKey == canonicalKey && t.State != core.TaskTerminal {
+						if err := st.UpdateGrantValidity(ctx, t.GrantID, core.GrantRevoked); err == nil {
+							_ = st.UpdateTaskState(ctx, t.TaskID, t.Version, core.TaskPaused, `{"step":"paused","reason":"label_revoked"}`)
+							sum.RevokedGrants++
+						}
 					}
 				}
 			}
 
 		default:
 			sum.IgnoredEvents++
+		}
+
+		// Persist processed event only after handling succeeds so transient API errors retry cleanly.
+		if _, err := st.RecordEventIfNew(ctx, state.EventRecord{
+			EventID:    "ev_" + uuid.NewString()[:10],
+			SourceID:   sourceID,
+			LogicalKey: logicalKey,
+			PayloadRef: fmt.Sprintf("issue#%d", ev.IssueNumber),
+			Status:     "processed",
+		}); err != nil {
+			return sum, err
 		}
 	}
 
@@ -405,10 +433,11 @@ func IngestGitHubIssueTask(
 		return state.TaskRecord{}, false, false, err
 	}
 	if !created && (existingTask.State == core.TaskInvestigating || existingTask.State == core.TaskWaiting) && nextState == core.TaskAuthorized {
-		if err := st.UpdateTaskState(ctx, existingTask.TaskID, existingTask.Version, nextState, `{"step":"authorized","upgradedFromTriage":true}`); err == nil {
-			updated, _ := st.GetTask(ctx, existingTask.TaskID)
-			return updated, false, true, nil
+		updated, err := st.UpgradeTaskGrant(ctx, existingTask.TaskID, existingTask.Version, grant, nextState, `{"step":"authorized","upgradedFromTriage":true}`)
+		if err != nil {
+			return existingTask, false, false, err
 		}
+		return updated, false, true, nil
 	}
 	return existingTask, created, false, nil
 }

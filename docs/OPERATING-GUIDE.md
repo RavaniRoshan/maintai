@@ -11,7 +11,7 @@
 | OCI Containers | `podman 4.9.3` (rootless), `Docker Desktop 29.9.3` | **Both Tested (V3 E2E + Containerfile)** | Both rootless Podman and Docker (`--cap-drop=ALL --read-only --network=none`) verified offline across `Containerfile` CLI commands and `TestContainerFullMaintenanceCycleV3AndCLI`. |
 | Codex CLI | `codex-cli 0.180.0` | **Bwrap + Ollama `--oss` Turn Tested; Cloud API Unrun** | Flags (`-c approval_policy="never"`, `--local-provider`), host symlink mounts in `bwrap`, and JSONL normalization verified against live `qwen2.5-coder:3b`; remote paid API turns withheld. |
 | Local Ollama | `ollama 0.31.1` (`qwen2.5-coder:3b`) | **Tested (Unassisted & Routed V3)** | Verified end-to-end unassisted `orders-py` V3 + held-out B01 oracle via `examples/adapters/ollama-worker.py` and routed loopback fallback proxy (`TestLiveRoutedOllamaProxyRepair`). |
-| GitHub API | REST v3 (`HTTPGitHubClient`) + `PublishGuardedPR` | **HTTP Mock Tested; Live Unrun** | Tested via `httptest.Server` and timeout reconciliation doubles; live GitHub App runs require explicit operator credentials. |
+| GitHub API | REST v3 (`HTTPGitHubClient`, `AppTokenProvider`, `PublishGuardedPR`) | **Verified Live on Sandbox App + HTTP Mocks** | Native RS256 App JWT -> repo-scoped installation token (`internal/sources/app_auth.go`), live polling, guarded `--force-with-lease` branch push, PR creation, and review refresh verified against private `RavaniRoshan/maintai-sandbox-orders`. |
 
 ---
 
@@ -199,6 +199,15 @@ held-out B01 external oracle, while `TestLiveCodexCLIWithOllamaInBwrap` verifies
 runs the metered fallback and independent verifier through a loopback proxy.
 It uses a guided fixture and an installed Ollama model. Set
 `MAINTAINER_TEST_OLLAMA_MODEL` to choose another preloaded model.
+
+`MAINTAINER_LIVE_GITHUB=1 MAINTAINER_LIVE_GITHUB_REPO=OWNER/REPO MAINTAINER_GITHUB_APP_ID=... MAINTAINER_GITHUB_APP_KEY_FILE=... go test -tags=integration ./tests/e2e -run '^TestLiveGitHubAppSandboxPollSolveBranchPRAndOracle$' -count=1 -v`
+exercises real GitHub App authentication (`MAINTAINER_GITHUB_APP_ID`,
+`MAINTAINER_GITHUB_APP_KEY_FILE`, optional
+`MAINTAINER_GITHUB_APP_INSTALLATION_ID` or `MAINTAINER_GITHUB_TOKEN_FILE` /
+`GITHUB_TOKEN`), polls a newly labeled issue, solves via live Ollama in
+`bwrap`, pushes the verified tree over HTTPS `--force-with-lease`, opens and
+refreshes a guarded PR, verifies the remote PR branch against the B01 oracle,
+and cleans up the test PR/branch/issue.
 
 For an approved hosted endpoint, set `MAINTAINER_TEST_HOSTED=1`,
 `MAINTAINER_TEST_HOSTED_MODEL` and `MAINTAINER_TEST_HOSTED_SECRET_FILE` to the

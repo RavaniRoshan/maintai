@@ -147,7 +147,9 @@ func (c *HTTPGitHubPRClient) getReviewJSON(ctx context.Context, path string, tar
 	if err != nil {
 		return err
 	}
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return err
+	}
 	client := *c.httpClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)

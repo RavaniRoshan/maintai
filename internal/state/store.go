@@ -336,6 +336,57 @@ func (s *Store) CreateOrGetTaskWithGrant(ctx context.Context, task TaskRecord, g
 	return result, created, err
 }
 
+// UpgradeTaskGrant atomically binds a higher-authority grant onto an existing task and revokes the prior grant.
+func (s *Store) UpgradeTaskGrant(ctx context.Context, taskID string, expectedVersion int, newGrant GrantRecord, nextState core.TaskState, checkpointJSON string) (TaskRecord, error) {
+	now := s.nowStr()
+	allowedJSON, err := json.Marshal(newGrant.AllowedPaths)
+	if err != nil {
+		return TaskRecord{}, err
+	}
+	permsJSON, err := json.Marshal(newGrant.Permissions)
+	if err != nil {
+		return TaskRecord{}, err
+	}
+	if checkpointJSON == "" {
+		checkpointJSON = "{}"
+	}
+	var updated TaskRecord
+	err = s.withinTx(ctx, func(tx *sql.Tx) error {
+		cur, err := getTaskTx(ctx, tx, taskID)
+		if err != nil {
+			return err
+		}
+		if cur.Version != expectedVersion {
+			return core.InvalidInput("version_conflict", fmt.Sprintf("task %s version mismatch", taskID))
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO grants (grant_id, repo_id, canonical_key, actor, source_kind, issue_snapshot, allowed_paths_json, permissions_json, max_seconds, max_attempts, max_revisions, expires_at, validity, policy_rev, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, newGrant.GrantID, newGrant.RepoID, newGrant.CanonicalKey, newGrant.Actor, newGrant.SourceKind, core.Redact(newGrant.IssueSnapshot), string(allowedJSON), string(permsJSON), newGrant.MaxSeconds, newGrant.MaxAttempts, newGrant.MaxRevisions, newGrant.ExpiresAt.UTC().Format(time.RFC3339Nano), string(newGrant.Validity), newGrant.PolicyRev, now, now); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `
+			UPDATE tasks
+			SET state = ?, grant_id = ?, objective_snapshot = ?, version = version + 1, checkpoint_json = ?, updated_at = ?
+			WHERE task_id = ? AND version = ?
+		`, string(nextState), newGrant.GrantID, core.Redact(newGrant.IssueSnapshot), checkpointJSON, now, taskID, expectedVersion)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return core.InvalidInput("version_conflict", fmt.Sprintf("task %s concurrent update", taskID))
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE grants SET validity = ?, updated_at = ? WHERE grant_id = ?
+		`, string(core.GrantRevoked), now, cur.GrantID); err != nil {
+			return err
+		}
+		updated, err = getTaskTx(ctx, tx, taskID)
+		return err
+	})
+	return updated, err
+}
+
 // GetTask retrieves a task by ID.
 func (s *Store) GetTask(ctx context.Context, taskID string) (TaskRecord, error) {
 	var t TaskRecord

@@ -143,14 +143,15 @@ func verifyBranchCommit(ctx context.Context, in PublishBranchInput) error {
 
 type gitBranchClient struct {
 	token       string
+	tokenSource func(context.Context) (string, error)
 	localRemote string // exercised only by controlled package fixtures
 }
 
 func (c *HTTPGitHubPRClient) BranchClient() BranchClient {
-	if c.baseURL != "https://api.github.com" || c.token == "" {
+	if c.baseURL != "https://api.github.com" || (c.token == "" && c.tokenSource == nil) {
 		return nil
 	}
-	return gitBranchClient{token: c.token}
+	return gitBranchClient{token: c.token, tokenSource: c.tokenSource}
 }
 
 func (c gitBranchClient) DefaultBranch(ctx context.Context, gitDir, repo string) (string, error) {
@@ -215,8 +216,16 @@ func (c gitBranchClient) git(ctx context.Context, gitDir, repo, operation string
 	argv = append(argv, "--", remote, tail)
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
-	if c.token != "" {
-		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + c.token))
+	tok := c.token
+	if c.tokenSource != nil {
+		var err error
+		tok, err = c.tokenSource(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
+	if tok != "" {
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
 		cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
 	}
 	output, err := cmd.Output()

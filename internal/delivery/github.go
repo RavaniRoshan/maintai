@@ -126,9 +126,10 @@ func PublishGuardedPR(ctx context.Context, st *state.Store, client RemotePRClien
 
 // HTTPGitHubPRClient implements RemotePRClient and PR status inspection over GitHub REST v3 (§22).
 type HTTPGitHubPRClient struct {
-	baseURL    string
-	token      string
-	httpClient *http.Client
+	baseURL     string
+	token       string
+	tokenSource func(context.Context) (string, error)
+	httpClient  *http.Client
 }
 
 // NewHTTPGitHubPRClient constructs a GitHub REST v3 pull request client.
@@ -146,11 +147,27 @@ func NewHTTPGitHubPRClient(baseURL, token string, client *http.Client) *HTTPGitH
 	}
 }
 
-func (c *HTTPGitHubPRClient) setHeaders(req *http.Request) {
+// NewHTTPGitHubPRClientWithTokenSource constructs a PR client backed by short-lived rotating tokens.
+func NewHTTPGitHubPRClientWithTokenSource(baseURL string, source func(context.Context) (string, error), client *http.Client) *HTTPGitHubPRClient {
+	c := NewHTTPGitHubPRClient(baseURL, "", client)
+	c.tokenSource = source
+	return c
+}
+
+func (c *HTTPGitHubPRClient) setHeaders(ctx context.Context, req *http.Request) error {
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	tok := c.token
+	if c.tokenSource != nil {
+		var err error
+		tok, err = c.tokenSource(ctx)
+		if err != nil {
+			return err
+		}
 	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	return nil
 }
 
 func (c *HTTPGitHubPRClient) FindPRByMarker(ctx context.Context, repo, headBranch, taskMarker string) (int, bool, error) {
@@ -168,7 +185,9 @@ func (c *HTTPGitHubPRClient) FindPRByMarker(ctx context.Context, repo, headBranc
 	if err != nil {
 		return 0, false, err
 	}
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return 0, false, err
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return 0, false, err
@@ -209,7 +228,9 @@ func (c *HTTPGitHubPRClient) CreatePR(ctx context.Context, repo, headBranch, bas
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return 0, err
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return 0, err

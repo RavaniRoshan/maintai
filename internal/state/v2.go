@@ -322,6 +322,21 @@ func (s *Store) InvalidateEvidenceForRepo(ctx context.Context, repoID, currentBa
 	return res.RowsAffected()
 }
 
+// HasEvent reports whether a source event with (sourceID, logicalKey) has already been recorded.
+func (s *Store) HasEvent(ctx context.Context, sourceID, logicalKey string) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT 1 FROM events WHERE source_id = ? AND logical_key = ? LIMIT 1
+	`, sourceID, logicalKey).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // RecordEventIfNew deduplicates incoming source events by (sourceID, logicalKey).
 func (s *Store) RecordEventIfNew(ctx context.Context, ev EventRecord) (bool, error) {
 	now := s.nowStr()

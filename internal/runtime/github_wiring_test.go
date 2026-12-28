@@ -2,7 +2,11 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -150,5 +154,65 @@ func TestParseGitHubSlugRequiresExactHostAndRepository(t *testing.T) {
 		if got := parseGitHubSlug(remote); got != want {
 			t.Errorf("origin %s gives %q, want %q", remote, got, want)
 		}
+	}
+}
+
+func TestResolveGitHubConfigUsesAppTokenProvider(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatalf("MarshalPKCS8PrivateKey: %v", err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "sandbox-app.pem")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatalf("WriteFile key: %v", err)
+	}
+
+	var minted, polled bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/org/sandbox-orders/installation":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 7711})
+		case "/app/installations/7711/access_tokens":
+			minted = true
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_app_wired_tok", "expires_at": "2099-01-01T00:00:00Z"})
+		case "/repos/org/sandbox-orders/issues/events":
+			if r.Header.Get("Authorization") != "Bearer ghs_app_wired_tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			polled = true
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MAINTAINER_GITHUB_API_URL", srv.URL)
+	t.Setenv("MAINTAINER_GITHUB_REPO", "org/sandbox-orders")
+	t.Setenv("MAINTAINER_GITHUB_APP_ID", "5511")
+	t.Setenv("MAINTAINER_GITHUB_APP_KEY_FILE", keyPath)
+
+	svc, err := NewService(context.Background(), t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Close()
+
+	gh, pr, slug := svc.resolveGitHubConfig(context.Background(), "")
+	if slug != "org/sandbox-orders" || gh == nil || pr == nil {
+		t.Fatalf("expected resolved App clients for org/sandbox-orders, got slug=%q gh=%v pr=%v", slug, gh, pr)
+	}
+	if _, _, err := gh.ListIssueEvents(context.Background(), slug, ""); err != nil {
+		t.Fatalf("ListIssueEvents via App provider failed: %v", err)
+	}
+	if !minted || !polled {
+		t.Fatalf("expected App token minting and authenticated poll, got minted=%v polled=%v", minted, polled)
 	}
 }

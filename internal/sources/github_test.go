@@ -3,9 +3,11 @@ package sources
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,5 +193,68 @@ func TestGitHubHTTPAuthErrorsReturnAuthDenied(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "ghp_expired") {
 		t.Fatalf("token leaked in error: %v", err)
+	}
+}
+
+type retryIssueClient struct {
+	fakeGHClient
+	failure error
+}
+
+func (c *retryIssueClient) GetIssue(ctx context.Context, repo string, number int) (GitHubIssue, error) {
+	if c.failure != nil {
+		err := c.failure
+		c.failure = nil
+		return GitHubIssue{}, err
+	}
+	return c.fakeGHClient.GetIssue(ctx, repo, number)
+}
+
+func TestGitHubPollRetriesIssueFetchAndUpgradesInvestigationGrant(t *testing.T) {
+	ctx := context.Background()
+	clk := fixedClock{t: time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)}
+	dir := t.TempDir()
+	store, err := state.OpenStore(ctx, filepath.Join(dir, "state.db"), filepath.Join(dir, "artifacts"), clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertRepository(ctx, state.RepositoryRecord{RepoID: "orders", RootPath: dir}); err != nil {
+		t.Fatal(err)
+	}
+	in := GitHubPollInput{RepoID: "orders", RepoSlug: "org/orders", BaseRev: strings.Repeat("a", 40),
+		Policy: policy.EffectivePolicy{Agent: core.AgentSpec{Name: "orders"}, WritePaths: []string{"src"},
+			Limits: core.AgentLimits{TaskSeconds: 300, MaxAttempts: 3, MaxRevisions: 2}, TrustedActors: []string{"gh:owner"}}}
+	client := &retryIssueClient{failure: errors.New("temporary failure"), fakeGHClient: fakeGHClient{
+		issues: map[int]GitHubIssue{12: {Number: 12, Title: "Order boundary", State: "open"}},
+		events: []GitHubIssueEvent{{EventID: "10", IssueNumber: 12, Event: "opened", Actor: "gh:reporter", CreatedAt: clk.Now()}}}}
+	if _, err := ProcessGitHubPoll(ctx, store, clk, client, in); err == nil {
+		t.Fatal("temporary lookup failure was not surfaced")
+	}
+	result, err := ProcessGitHubPoll(ctx, store, clk, client, in)
+	if err != nil || result.TriageTasks != 1 {
+		t.Fatalf("failed event was lost instead of retried: %+v, %v", result, err)
+	}
+	tasks, err := store.ListTasks(ctx, in.RepoID, 10)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("investigation tasks: %+v, %v", tasks, err)
+	}
+	old := tasks[0]
+	client.events = append(client.events, GitHubIssueEvent{EventID: "11", IssueNumber: 12, Event: "labeled", Label: "maintainer:fix", Actor: "gh:owner", CreatedAt: clk.Now()})
+	result, err = ProcessGitHubPoll(ctx, store, clk, client, in)
+	if err != nil || result.AuthorizedTasks != 1 {
+		t.Fatalf("authorization: %+v, %v", result, err)
+	}
+	updated, err := store.GetTask(ctx, old.TaskID)
+	if err != nil || updated.State != core.TaskAuthorized || updated.GrantID == old.GrantID {
+		t.Fatalf("assignment retained the investigation grant: %+v, %v", updated, err)
+	}
+	grant, err := store.GetGrant(ctx, updated.GrantID)
+	if err != nil || grant.Actor != "gh:owner" || !slices.Contains(grant.Permissions, "implement") || !slices.Equal(grant.AllowedPaths, []string{"src"}) {
+		t.Fatalf("new fix grant has wrong authority: %+v, %v", grant, err)
+	}
+	retired, err := store.GetGrant(ctx, old.GrantID)
+	if err != nil || retired.Validity != core.GrantRevoked {
+		t.Fatalf("old investigation grant is still active: %+v, %v", retired, err)
 	}
 }

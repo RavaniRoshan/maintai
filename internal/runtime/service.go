@@ -36,11 +36,12 @@ type Service struct {
 	knowledge *knowledge.Service
 	clock     core.Clock
 
-	mu            sync.Mutex
-	activeCancels map[string]context.CancelFunc
-	ghClient      sources.GitHubSourceClient
-	prClient      delivery.RemotePRClient
-	ghRepoSlug    string
+	mu             sync.Mutex
+	activeCancels  map[string]context.CancelFunc
+	ghClient       sources.GitHubSourceClient
+	prClient       delivery.RemotePRClient
+	ghRepoSlug     string
+	ghAppProviders map[string]*sources.AppTokenProvider
 }
 
 // SetGitHubClients binds optional GitHub intake/PR clients and owner/repo slug for live or fixture workflows.
@@ -1112,8 +1113,54 @@ func (s *Service) resolveGitHubConfig(ctx context.Context, repoRoot string) (sou
 			slug = parseGitHubSlug(strings.TrimSpace(string(out)))
 		}
 	}
+	if gh == nil && slug != "" {
+		baseURL := strings.TrimSpace(os.Getenv("MAINTAINER_GITHUB_API_URL"))
+		if appID := strings.TrimSpace(os.Getenv("MAINTAINER_GITHUB_APP_ID")); appID != "" {
+			if keyFile := strings.TrimSpace(os.Getenv("MAINTAINER_GITHUB_APP_KEY_FILE")); keyFile != "" {
+				var instID int64
+				if rawID := strings.TrimSpace(os.Getenv("MAINTAINER_GITHUB_APP_INSTALLATION_ID")); rawID != "" {
+					instID, _ = strconv.ParseInt(rawID, 10, 64)
+				}
+				cacheKey := fmt.Sprintf("%s|%d|%s|%s", appID, instID, keyFile, slug)
+				s.mu.Lock()
+				if s.ghAppProviders == nil {
+					s.ghAppProviders = make(map[string]*sources.AppTokenProvider)
+				}
+				prov := s.ghAppProviders[cacheKey]
+				if prov == nil {
+					if created, err := sources.NewAppTokenProviderFromFile(sources.GitHubAppFileConfig{
+						AppID:          appID,
+						InstallationID: instID,
+						PrivateKeyPath: keyFile,
+						BaseURL:        baseURL,
+						RepoSlug:       slug,
+					}, s.clock, nil); err == nil {
+						prov = created
+						s.ghAppProviders[cacheKey] = prov
+					}
+				}
+				s.mu.Unlock()
+				if prov != nil {
+					gh = sources.NewHTTPGitHubClientWithTokenSource(baseURL, prov.InstallationToken, nil)
+					if pr == nil {
+						pr = delivery.NewHTTPGitHubPRClientWithTokenSource(baseURL, prov.InstallationToken, nil)
+					}
+				}
+			}
+		}
+	}
 	if gh == nil {
-		if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" && slug != "" {
+		tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+		if tok == "" {
+			if tokFile := strings.TrimSpace(os.Getenv("MAINTAINER_GITHUB_TOKEN_FILE")); tokFile != "" {
+				if info, statErr := os.Lstat(tokFile); statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
+					if b, err := os.ReadFile(tokFile); err == nil {
+						tok = strings.TrimSpace(string(b))
+					}
+				}
+			}
+		}
+		if tok != "" && slug != "" {
 			baseURL := strings.TrimSpace(os.Getenv("MAINTAINER_GITHUB_API_URL"))
 			gh = sources.NewHTTPGitHubClient(baseURL, tok, nil)
 			if pr == nil {
